@@ -1,125 +1,23 @@
-import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { check, clean, regKey, type Office } from "../shared/office.ts";
+import { DurableObject } from "cloudflare:workers";
+import { app, type Env } from "./app.ts";
+import type { Statement, Value } from "./store.ts";
 
-type Env = { DB: D1Database; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; ADMIN_EMAILS?: string };
-type User = { id: string; name: string; email: string };
-type App = { Bindings: Env; Variables: { user: User } };
-type C = Context<App>;
-
-const DAYS = 30;
-const SESSION = "mh_s", STATE = "mh_o";
-
-// 표는 처음 쓸 때 만들어집니다. 칸을 더할 때는 아래에 문장을 추가하세요.
-const TABLES = [
-  "create table if not exists users (id text primary key, sub text not null unique, name text not null, email text not null, created_at integer not null)",
-  "create table if not exists sessions (hash text primary key, user_id text not null references users(id) on delete cascade, expires_at integer not null)",
-  "create table if not exists offices (id text primary key, name text not null, rep text not null, reg text not null, reg_key text not null unique, tel text not null, addr text not null, memo text not null default '', created_by text not null, created_at integer not null, updated_at integer not null)",
-];
-const made = new WeakMap<D1Database, Promise<unknown>>();
-async function db(c: C) {
-  const d = c.env.DB;
-  if (!made.has(d)) made.set(d, d.batch(TABLES.map((t) => d.prepare(t))).catch((e) => { made.delete(d); throw e; }));
-  await made.get(d);
-  return d;
+/** 앱의 모든 데이터가 든 SQLite. 배포할 때 자동으로 만들어져 따로 준비할 것이 없습니다. */
+export class Data extends DurableObject {
+  all(sql: string, values: Value[]) { return this.ctx.storage.sql.exec(sql, ...values).toArray(); }
+  run(list: Statement[]) {
+    return this.ctx.storage.transactionSync(() => {
+      for (const [sql, ...values] of list) this.ctx.storage.sql.exec(sql, ...values);
+      return Number(this.ctx.storage.sql.exec("select changes() as n").one().n);
+    });
+  }
 }
 
-const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
-const sha = async (s: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
-const origin = (c: C) => new URL(c.req.url).origin;
-const secure = (c: C) => origin(c).startsWith("https:");
-const admins = (e: Env) => (e.ADMIN_EMAILS ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
-const ready = (e: Env) => !!(e.GOOGLE_CLIENT_ID?.trim() && e.GOOGLE_CLIENT_SECRET?.trim() && admins(e).length);
-
-async function me(c: C): Promise<User | null> {
-  const t = getCookie(c, SESSION);
-  if (!t) return null;
-  const u = await (await db(c)).prepare("select u.id, u.name, u.email from sessions s join users u on u.id = s.user_id where s.hash = ? and s.expires_at > ?").bind(await sha(t), Date.now()).first<User>();
-  // 운영자 목록에서 빠진 사람은 이미 로그인했더라도 바로 막습니다
-  return u && admins(c.env).includes(u.email) ? u : null;
-}
-const need: MiddlewareHandler<App> = async (c, next) => {
-  const u = await me(c);
-  if (!u) return c.json({ error: "로그인이 필요합니다." }, 401);
-  c.set("user", u);
-  await next();
+type Bindings = Omit<Env, "DB"> & { DATA: DurableObjectNamespace<Data> };
+export default {
+  fetch(req: Request, env: Bindings, ctx: ExecutionContext) {
+    const data = env.DATA.get(env.DATA.idFromName("main"), { locationHint: "apac" });
+    const DB: Env["DB"] = { key: env.DATA, all: async (sql, ...v) => (await data.all(sql, v)) as any, run: async (...list) => await data.run(list) };
+    return app.fetch(req, { ...env, DB }, ctx);
+  },
 };
-
-export const app = new Hono<App>().basePath("/api");
-
-app.use("*", async (c, next) => {
-  // 다른 사이트에서 몰래 보낸 변경 요청을 막습니다
-  if (!["GET", "HEAD"].includes(c.req.method) && c.req.header("origin") !== origin(c)) return c.json({ error: "허용되지 않은 요청입니다." }, 403);
-  await next();
-  c.header("cache-control", "no-store");
-  c.header("x-content-type-options", "nosniff");
-});
-app.onError((e, c) => { console.error(e.message); return c.json({ error: "잠시 문제가 생겼습니다. 조금 뒤 다시 해 주세요." }, 500); });
-app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
-
-app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), user: u && { name: u.name, email: u.email } }); });
-
-app.get("/auth/google", async (c) => {
-  if (!ready(c.env)) return c.redirect("/login?e=ready");
-  const state = token();
-  setCookie(c, STATE, state, { httpOnly: true, secure: secure(c), sameSite: "Lax", path: "/api/auth", maxAge: 600 });
-  return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ response_type: "code", client_id: c.env.GOOGLE_CLIENT_ID!.trim(), redirect_uri: `${origin(c)}/api/auth/google/callback`, scope: "openid email profile", state, prompt: "select_account" })}`);
-});
-
-app.get("/auth/google/callback", async (c) => {
-  const saved = getCookie(c, STATE), state = c.req.query("state"), code = c.req.query("code");
-  deleteCookie(c, STATE, { path: "/api/auth" });
-  if (!ready(c.env)) return c.redirect("/login?e=ready");
-  if (!saved || saved !== state) return c.redirect("/login?e=again");
-  if (!code) return c.redirect("/login?e=cancel");
-  let p: { sub?: string; name?: string; email?: string; email_verified?: boolean };
-  try {
-    const t = await fetch("https://oauth2.googleapis.com/token", { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", client_id: c.env.GOOGLE_CLIENT_ID!.trim(), client_secret: c.env.GOOGLE_CLIENT_SECRET!.trim(), redirect_uri: `${origin(c)}/api/auth/google/callback`, code }), signal: AbortSignal.timeout(10000) }).then((r) => r.json<{ access_token?: string; error?: string }>());
-    if (!t.access_token) throw new Error(`token ${t.error ?? ""}`);
-    p = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: `Bearer ${t.access_token}` }, signal: AbortSignal.timeout(10000) }).then((r) => r.json());
-    if (!p.sub) throw new Error("profile");
-  } catch (e) { console.error(`[auth] ${(e as Error).message}`); return c.redirect("/login?e=fail"); }
-  const email = p.email_verified === true ? String(p.email).toLowerCase() : "";
-  if (!admins(c.env).includes(email)) return c.redirect("/login?e=who");
-  const d = await db(c), now = Date.now(), t = token();
-  const u = await d.prepare("insert into users (id, sub, name, email, created_at) values (?, ?, ?, ?, ?) on conflict (sub) do update set name = excluded.name, email = excluded.email returning id").bind(crypto.randomUUID(), p.sub, String(p.name || "운영자").slice(0, 40), email, now).first<{ id: string }>();
-  await d.batch([d.prepare("delete from sessions where expires_at < ?").bind(now), d.prepare("insert into sessions (hash, user_id, expires_at) values (?, ?, ?)").bind(await sha(t), u!.id, now + DAYS * 864e5)]);
-  setCookie(c, SESSION, t, { httpOnly: true, secure: secure(c), sameSite: "Lax", path: "/", maxAge: DAYS * 86400 });
-  return c.redirect("/");
-});
-
-app.post("/auth/logout", async (c) => {
-  const t = getCookie(c, SESSION);
-  if (t) await (await db(c)).prepare("delete from sessions where hash = ?").bind(await sha(t)).run();
-  deleteCookie(c, SESSION, { path: "/" });
-  return c.json({ ok: true });
-});
-
-const COLS = "id, name, rep, reg, tel, addr, memo";
-const body = (c: C) => c.req.json().catch(() => null);
-const taken = (e: unknown) => String((e as Error)?.message).includes("UNIQUE");
-const DUP = { errors: { reg: "이미 등록한 사무소의 등록번호입니다" } };
-
-app.use("/offices/*", need);
-app.use("/offices", need);
-app.get("/offices", async (c) => c.json((await (await db(c)).prepare(`select ${COLS} from offices order by created_at desc`).all<Office>()).results));
-app.post("/offices", async (c) => {
-  const o = clean(await body(c)), errors = check(o);
-  if (Object.keys(errors).length) return c.json({ errors }, 422);
-  const id = crypto.randomUUID(), now = Date.now();
-  try { await (await db(c)).prepare("insert into offices (id, name, rep, reg, reg_key, tel, addr, memo, created_by, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, o.name, o.rep, o.reg, regKey(o.reg), o.tel, o.addr, o.memo, c.get("user").id, now, now).run(); }
-  catch (e) { if (taken(e)) return c.json(DUP, 409); throw e; }
-  return c.json({ id, ...o }, 201);
-});
-app.put("/offices/:id", async (c) => {
-  const o = clean(await body(c)), errors = check(o);
-  if (Object.keys(errors).length) return c.json({ errors }, 422);
-  try {
-    const r = await (await db(c)).prepare("update offices set name = ?, rep = ?, reg = ?, reg_key = ?, tel = ?, addr = ?, memo = ?, updated_at = ? where id = ?").bind(o.name, o.rep, o.reg, regKey(o.reg), o.tel, o.addr, o.memo, Date.now(), c.req.param("id")).run();
-    if (!r.meta.changes) return c.json({ error: "이미 지워진 사무소입니다." }, 404);
-  } catch (e) { if (taken(e)) return c.json(DUP, 409); throw e; }
-  return c.json({ id: c.req.param("id"), ...o });
-});
-app.delete("/offices/:id", async (c) => { await (await db(c)).prepare("delete from offices where id = ?").bind(c.req.param("id")).run(); return c.json({ ok: true }); });
-
-export default app;

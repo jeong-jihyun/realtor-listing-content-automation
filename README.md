@@ -20,7 +20,7 @@
 ---
 
 ## 앱 실행 (1단계부터)
-Cloudflare Workers(서버와 화면) + D1(데이터). 화면은 React, 서버는 Hono입니다.
+Cloudflare Workers(서버와 화면) + Durable Object SQLite(데이터). 화면은 React, 서버는 Hono입니다.
 
 ```
 npm install

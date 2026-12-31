@@ -1,20 +1,26 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { getPlatformProxy } from "wrangler";
-import { app } from "../worker/index.ts";
+import { DatabaseSync } from "node:sqlite";
+import { app } from "../worker/app.ts";
+import type { Store } from "../worker/store.ts";
 import { check, clean } from "../shared/office.ts";
 
 const O = "https://app.test", good = { name: "망원하늘 공인중개사사무소", rep: "김하늘", reg: "11440-2024-00001", tel: "02-555-0142", addr: "서울 마포구 망원동 1-1" };
-let env: any, stop: () => Promise<void>, cookie = "", who = { sub: "g1", name: "운영자", email: "Boss@test.kr", email_verified: true };
+const lite = new DatabaseSync(":memory:");
+const DB: Store = {
+  key: lite,
+  all: async (sql, ...v) => lite.prepare(sql).all(...v) as any,
+  run: async (...list) => { lite.exec("begin"); try { let n = 0; for (const [sql, ...v] of list) n = Number(lite.prepare(sql).run(...v).changes); lite.exec("commit"); return n; } catch (e) { lite.exec("rollback"); throw e; } },
+};
+let env: any, cookie = "", who = { sub: "g1", name: "운영자", email: "Boss@test.kr", email_verified: true };
 const call = (path: string, o: { method?: string; body?: unknown; cookie?: string; origin?: string | null; env?: any } = {}) =>
   app.request(`${O}/api${path}`, { method: o.method, body: o.body === undefined ? undefined : JSON.stringify(o.body), headers: { cookie: o.cookie ?? cookie, ...(o.origin === null ? {} : { origin: o.origin ?? O }) } }, o.env ?? env);
 const real = globalThis.fetch;
 before(async () => {
-  const p = await getPlatformProxy({ persist: false }); stop = p.dispose;
-  env = { DB: (p.env as any).DB, GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "sec", ADMIN_EMAILS: "boss@test.kr" };
+  env = { DB, GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "sec", ADMIN_EMAILS: "boss@test.kr" };
   globalThis.fetch = (async (u: any) => Response.json(String(u).includes("/token") ? { access_token: "x" } : who)) as any;
 });
-after(async () => { globalThis.fetch = real; await stop(); });
+after(() => { globalThis.fetch = real; });
 async function login() {
   const a = await call("/auth/google"), st = a.headers.get("set-cookie")!.split(";")[0], state = new URL(a.headers.get("location")!).searchParams.get("state");
   return call(`/auth/google/callback?code=1&state=${state}`, { cookie: st });

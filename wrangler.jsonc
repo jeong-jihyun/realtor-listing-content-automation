@@ -6,7 +6,8 @@
   "compatibility_date": "2026-12-01",
   "build": { "command": "npm run build" },
   "assets": { "directory": "./dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
-  // 자동 배포의 기본 권한에는 데이터베이스 만들기가 없습니다. Cloudflare에서 먼저 만들고 database_id를 적어야 배포됩니다
-  "d1_databases": [{ "binding": "DB", "database_name": "maemul-hanjang" }],
+  // 데이터 저장소(SQLite). 배포할 때 자동으로 만들어집니다. exports의 Data를 지우면 데이터가 사라질 수 있으니 그대로 두세요
+  "durable_objects": { "bindings": [{ "name": "DATA", "class_name": "Data" }] },
+  "exports": { "Data": { "type": "durable-object", "storage": "sqlite" } },
   "observability": { "enabled": true }
 }
