@@ -15,3 +15,18 @@
 현재 저장소에는 기획·디자인 문서와 정적 HTML 프로토타입이 있습니다. 애플리케이션 코드, 서버, DB, 인증, AI 생성, 법령 규칙 엔진, 실제 게시·발송 기능은 아직 연결되지 않았습니다. 화면의 데이터는 모두 예시입니다.
 
 기존 v1.0 DOCX 4종은 보관본입니다. 내용이 현재 기준과 충돌하면 v1.1 통합 기준을 우선합니다.
+
+
+---
+
+## 앱 실행 (1단계부터)
+Cloudflare Workers(서버와 화면) + D1(데이터). 화면은 React, 서버는 Hono입니다.
+
+```
+npm install
+npm test        # 서버·로그인·사무소 규칙 시험
+npm run dev     # http://localhost:8787
+```
+
+`npm run dev`에서 로그인하려면 `.dev.vars`에 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAILS`를 적습니다. 이 파일은 저장소에 올리지 않습니다.
+진행 상황과 배포 방법은 [docs/인수인계.md](docs/인수인계.md)에 있습니다.
