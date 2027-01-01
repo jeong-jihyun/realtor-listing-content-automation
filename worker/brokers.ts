@@ -14,6 +14,6 @@ export async function ask(raw: string | undefined, params: Record<string, string
   if (c === "03") return { rows: [], total: 0 };
   if (c === "22" || res.status === 429) throw new SourceError("limit");
   if (["20", "21", "30", "31", "32", "33"].includes(c) || res.status === 401 || res.status === 403) throw new SourceError("key");
-  try { const b = JSON.parse(text).response.body, i = b.items; return { rows: Array.isArray(i) ? i : i?.item ? [i.item].flat() : [], total: Number(b.totalCount) || 0 }; }
+  try { const j = JSON.parse(text), b = (j.response ?? j).body, i = b.items; return { rows: Array.isArray(i) ? i : i?.item ? [i.item].flat() : [], total: Number(b.totalCount) || 0 }; }
   catch { throw new SourceError("down"); }
 }

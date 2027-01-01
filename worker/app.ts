@@ -2,6 +2,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { check, clean, regKey, type Office } from "../shared/office.ts";
 import { clean as cleanL, wrong, type Listing } from "../shared/listing.ts";
+import { SourceError, ask } from "./brokers.ts";
 import type { Store } from "./store.ts";
 
 export type Env = { DB: Store; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; ADMIN_EMAILS?: string; DATA_GO_KR_KEY?: string };
@@ -72,18 +73,13 @@ app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
 
 app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), missing: missing(c.env), secretShape: shaped(c.env), user: u && { name: u.name, email: u.email } }); });
 
-// 임시: 공공자료 연결 확인. 키는 가리고 상대 서버의 답만 봅니다
+// 임시: 검색 방식 확인. 정해진 질문의 건수만 봅니다
 let probe: { at: number; out: unknown } | null = null;
 app.get("/broker-check", async (c) => {
   if (probe && Date.now() - probe.at < 20000) return c.json(probe.out);
-  const raw = c.env.DATA_GO_KR_KEY?.trim() ?? "", key = /%[0-9a-f]{2}/i.test(raw) ? decodeURIComponent(raw) : raw;
-  const out: Record<string, unknown> = { keyLength: raw.length, encoded: raw !== key, hex: /^[0-9a-f]+$/i.test(raw), base64: /^[A-Za-z0-9+/]+=*$/.test(key), colo: (c.req.raw as { cf?: { colo?: string } }).cf?.colo }; probe = { at: Date.now(), out };
-  const hide = (t: string) => [raw, key, encodeURIComponent(key)].filter(Boolean).reduce((x, k) => x.split(k).join("(가림)"), t);
-  for (const [n, u] of [["https", "https://api.data.go.kr"], ["http", "http://api.data.go.kr"]]) {
-    const t = Date.now();
-    try { const r = await fetch(`${u}/openapi/tn_pubr_public_med_office_api?${new URLSearchParams({ serviceKey: key, pageNo: "1", numOfRows: "2", type: "json" })}`, { signal: AbortSignal.timeout(20000), redirect: "manual" }); out[n] = { status: r.status, type: r.headers.get("content-type"), ms: Date.now() - t, text: hide(await r.text()).slice(0, 600) }; }
-    catch (e) { out[n] = { error: (e as Error).name, message: hide((e as Error).message).slice(0, 120), ms: Date.now() - t }; }
-  }
+  const out: Record<string, unknown> = {}; probe = { at: Date.now(), out };
+  const Q: [string, Record<string, string>][] = [["전체", {}], ["이름 전체", { medOfficeNm: "천마공인중개사사무소" }], ["이름 일부", { medOfficeNm: "천마" }], ["이름 %", { medOfficeNm: "%천마%" }], ["번호", { estblRegNo: "가31-11-289" }], ["주소 일부", { lctnRoadNmAddr: "곽남길" }], ["기관 instt_nm", { instt_nm: "울산광역시 중구" }], ["기관 insttNm", { insttNm: "울산광역시 중구" }], ["마포", { instt_nm: "서울특별시 마포구" }], ["큰 쪽", { numOfRows: "1000" }], ["마지막 쪽", { numOfRows: "1000", pageNo: "50" }]];
+  for (const [n, q] of Q) { const t = Date.now(); try { const r = await ask(c.env.DATA_GO_KR_KEY, { numOfRows: "3", ...q }); out[n] = [r.total, r.rows.length, r.rows[0]?.medOfficeNm ?? "", r.rows[0]?.insttNm ?? "", `전화 ${r.rows.filter((x) => x.telno).length}`, `${Date.now() - t}ms`].join(" | "); } catch (e) { out[n] = e instanceof SourceError ? e.why : "error"; } }
   return c.json(out);
 });
 app.get("/auth/google", async (c) => {
