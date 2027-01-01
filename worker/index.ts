@@ -13,11 +13,11 @@ export class Data extends DurableObject {
   }
 }
 
-type Bindings = Omit<Env, "DB"> & { DATA: DurableObjectNamespace<Data> };
+type Bindings = Omit<Env, "DB" | "FILES"> & { DATA: DurableObjectNamespace<Data> };
 export default {
   fetch(req: Request, env: Bindings, ctx: ExecutionContext) {
-    const data = env.DATA.get(env.DATA.idFromName("main"), { locationHint: "apac" });
-    const DB: Env["DB"] = { key: env.DATA, all: async (sql, ...v) => (await data.all(sql, v)) as any, run: async (...list) => await data.run(list) };
-    return app.fetch(req, { ...env, DB }, ctx);
+    const open = (name: string): Env["DB"] => { const d = env.DATA.get(env.DATA.idFromName(name), { locationHint: "apac" }); return { key: env.DATA, all: async (sql, ...v) => (await d.all(sql, v)) as any, run: async (...list) => await d.run(list) }; };
+    // 사진은 매물마다 저장소를 따로 둡니다. 저장소 하나의 크기 한도(무료 1GB)에 걸리지 않게 하려는 것입니다
+    return app.fetch(req, { ...env, DB: open("main"), FILES: (id: string) => open(`photos:${id}`) }, ctx);
   },
 };

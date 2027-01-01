@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { DEALS, DIRS, FEES, JIMOK, KINDS, SRCS, area, clean, dealOf, kindOf, lacks, lines, needItems, num, priceText, titleOf, won, wrong, type Data, type Listing } from "../shared/listing.ts";
 import type { Office } from "../shared/office.ts";
+import { src, type Photo } from "../shared/photo.ts";
+import { Photos } from "./photos";
 import { ApiError, api } from "./api";
 import { AddressSearch } from "./address";
 import { A, Top, go, toast } from "./ui";
@@ -10,25 +12,26 @@ export const Forget = () => { try { Object.keys(sessionStorage).filter((k) => k.
 const today = () => { const d = new Date(); return new Date(+d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 const Badge = ({ n }: { n: number }) => <span className={n ? "bdg no" : "bdg"}>{n ? `${n}개 더 필요` : "다 채웠어요"}</span>;
 
-export function Listings({ list, offices }: { list: Listing[]; offices: Office[] }) {
+export function Listings({ list, offices, pics }: { list: Listing[]; offices: Office[]; pics: Photo[] }) {
   const [f, setF] = useState("all"), rows = list.map((x) => ({ ...x, n: lacks(x.data).length })), shown = rows.filter((x) => f === "all" || (f === "done" ? !x.n : x.n));
   if (!offices.length) return <><Top title="매물" /><div className="card sky col" style={{ maxWidth: 640 }}><h3>중개사무소를 먼저 등록해 주세요</h3><p>매물 광고에는 중개사무소 정보가 꼭 들어가야 해요.</p><A to="/settings/offices/new" className="btn">사무소 등록하기</A></div></>;
   return <><div className="hd top"><h1>매물 {list.length}건</h1><A to="/listings/new">새로 등록</A></div>
     {!list.length ? <div className="card sky col" style={{ maxWidth: 640 }}><h3>아직 등록한 매물이 없어요</h3><p>모르는 항목은 비워 두고 저장한 뒤 나중에 채울 수 있어요.</p><A to="/listings/new" className="btn">매물 등록하기</A></div> : <>
       <div className="chips" role="group" aria-label="보기 고르기">{[["all", "전체", rows.length], ["lack", "더 채울 것", rows.filter((x) => x.n).length], ["done", "다 채운 것", rows.filter((x) => !x.n).length]].map(([k, t, n]) => <button key={k} className="chip" aria-pressed={f === k} onClick={() => setF(String(k))}>{t} {n}</button>)}</div>
       {!shown.length && <p className="note">여기에 해당하는 매물이 없어요.</p>}
-      <div className="gr">{shown.map((x) => <A key={x.id} to={`/listings/${x.id}`} className="card li"><div className="hd"><span className="m">{kindOf(x.data)?.label} {dealOf(x.data)}</span><Badge n={x.n} /></div><h3>{titleOf(x.data)}</h3><b>{priceText(x.data) || "가격을 아직 안 적었어요"}</b><p className="m">{[area(x.data.jibun), x.data.area && `${x.data.area}㎡`].filter(Boolean).join(" · ") || "주소와 면적을 아직 안 적었어요"}</p></A>)}</div></>}</>;
+      <div className="gr">{shown.map((x) => <A key={x.id} to={`/listings/${x.id}`} className="card li">{((p) => p && <span className="pc"><img src={src(p)} alt="" loading="lazy" /></span>)(pics.find((p) => p.listing_id === x.id))}<div className="hd"><span className="m">{kindOf(x.data)?.label} {dealOf(x.data)}</span><Badge n={x.n} /></div><h3>{titleOf(x.data)}</h3><b>{priceText(x.data) || "가격을 아직 안 적었어요"}</b><p className="m">{[area(x.data.jibun), x.data.area && `${x.data.area}㎡`].filter(Boolean).join(" · ") || "주소와 면적을 아직 안 적었어요"}</p></A>)}</div></>}</>;
 }
-export function ListingView({ item, office, reload }: { item: Listing; office?: Office; reload: () => Promise<void> }) {
+export function ListingView({ item, office, pics, reload }: { item: Listing; office?: Office; pics: Photo[]; reload: () => Promise<void> }) {
   const d = item.data, lack = lacks(d), [ask, setAsk] = useState(false), [busy, setBusy] = useState(false);
   async function remove() { setBusy(true); try { await api(`/listings/${item.id}`, "DELETE"); keep.del(item.id); await reload(); go("/listings", true); toast("매물을 지웠어요."); } catch (e) { toast((e as Error).message); setBusy(false); } }
   return <><Top title={titleOf(d)} sub={`${kindOf(d)?.label} ${dealOf(d)}`} back="/listings" />
     <div className="lv"><div className="col">
+      <Photos listing={item.id} list={pics} reload={reload} />
       {lack.length ? <div className="card col lack"><h2>{lack.length}개를 더 채워 주세요</h2><p>비어 있으면 광고 글을 만들 수 없어요.</p><div className="chips">{lack.map((x) => <A key={x.label} to={`/listings/${item.id}/edit?f=${x.k}`} className="chip">{x.label}</A>)}</div></div>
         : <p className="note">필요한 항목을 모두 채웠어요. 광고 글 만들기는 4단계에서 열려요.</p>}
       <section className="card of"><div><h2>광고에 나오는 정보</h2><dl>{lines(d, office).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v || <span className="emp">아직 없음</span>}</dd></div>)}</dl></div></section></div>
       <div className="col"><section className="card of"><div><h2>우리만 보는 정보</h2><dl>{([["도로명 주소", d.road], ["호수", d.ho && `${d.ho.replace(/호$/, "")}호`], ["특징", d.point], ["확인", d.src && d.checked && `${d.src} · ${d.checked}`], ["메모", d.memo]] as [string, string][]).map(([k, v]) => <div key={k}><dt>{k}</dt><dd className="pre">{v || <span className="emp">없음</span>}</dd></div>)}</dl></div></section>
-        {ask ? <><p className="note bad">지우면 되돌릴 수 없어요. 지울까요?</p><div className="two" ref={(el) => el?.scrollIntoView({ block: "center" })}><button className="btn s t" onClick={() => setAsk(false)}>그대로 두기</button><button className="btn bad t" disabled={busy} onClick={remove}>지우기</button></div></> : <div className="two"><A to={`/listings/${item.id}/edit`} className="btn t">고치기</A><button className="btn s t" onClick={() => setAsk(true)}>지우기</button></div>}</div></div></>;
+        {ask ? <><p className="note bad">{pics.length ? `사진 ${pics.length}장도 함께 지워지고 ` : "지우면 "}되돌릴 수 없어요. 지울까요?</p><div className="two" ref={(el) => el?.scrollIntoView({ block: "center" })}><button className="btn s t" onClick={() => setAsk(false)}>그대로 두기</button><button className="btn bad t" disabled={busy} onClick={remove}>지우기</button></div></> : <div className="two"><A to={`/listings/${item.id}/edit`} className="btn t">고치기</A><button className="btn s t" onClick={() => setAsk(true)}>지우기</button></div>}</div></div></>;
 }
 export function ListingForm({ item, offices, reload }: { item?: Listing; offices: Office[]; reload: () => Promise<void> }) {
   const id = item?.id ?? "new", first = (): Data => item?.data ?? (offices.length === 1 ? { office: offices[0].id } : {});
