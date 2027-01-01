@@ -2,6 +2,7 @@ import { useState, type ChangeEvent, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { ADDR2_MAX, FIELDS, MEMO_MAX, check, clean, fullAddr, type Errors, type Office, type OfficeInput } from "../shared/office.ts";
 import { ApiError, api } from "./api";
+import { BrokerSearch } from "./brokers";
 import { AddressSearch } from "./address";
 import { caret, tel } from "../shared/tel.ts";
 import { A, Top, go, toast } from "./ui";
@@ -22,8 +23,8 @@ export function Offices({ list, reload }: { list: Office[]; reload: () => Promis
     </article>)}</div>
   </>;
 }
-export function OfficeForm({ office, reload }: { office?: Office; reload: () => Promise<void> }) {
-  const [v, set] = useState<OfficeInput>(() => clean(office ?? {})), [err, setErr] = useState<Errors>({}), [fail, setFail] = useState(""), [busy, setBusy] = useState(false), [find, setFind] = useState(false);
+export function OfficeForm({ office, list = [], reload }: { office?: Office; list?: Office[]; reload: () => Promise<void> }) {
+  const [v, set] = useState<OfficeInput>(() => clean(office ?? {})), [err, setErr] = useState<Errors>({}), [fail, setFail] = useState(""), [busy, setBusy] = useState(false), [find, setFind] = useState(false), [load, setLoad] = useState(false), [from, setFrom] = useState("");
   const show = (e: Errors) => { setErr(e); const k = FIELDS.find((f) => e[f.k])?.k; if (k) document.getElementById(`o-${k}`)?.focus(); };
   const put = (x: Partial<OfficeInput>) => { set((o) => ({ ...o, ...x })); setErr((e) => { const n = { ...e }; for (const k in x) delete n[k as keyof OfficeInput]; return n; }); };
   function typed(k: keyof OfficeInput, e: ChangeEvent<HTMLInputElement>) {
@@ -41,6 +42,7 @@ export function OfficeForm({ office, reload }: { office?: Office; reload: () => 
     catch (x) { const a = x as ApiError; if (a.errors) show(a.errors as Errors); else setFail(a.status === 401 ? "로그인이 풀렸어요. 새로고침한 뒤 다시 로그인해 주세요." : a.message); setBusy(false); }
   }
   return <><Top title={office ? "사무소 고치기" : "사무소 등록"} sub="모든 매물 광고에 자동으로 붙는 정보예요" back="/settings" />
+    {!office && <div className="card sky col pull"><div><h2>사무소 정보 불러오기</h2><p>지역과 이름으로 찾으면 등록번호와 주소까지 채워 드려요.</p></div><button type="button" className="btn" onClick={() => setLoad(true)}>사무소 찾기</button>{from && <p className="note" role="status">{from}</p>}</div>}
     <form className="card col" onSubmit={save} noValidate>
       {FIELDS.map((f) => <div className="f" key={f.k}><label htmlFor={`o-${f.k}`}>{f.label}</label>
         {f.k === "addr" && <div className="zip"><input id="o-zip" readOnly tabIndex={-1} value={v.zip} placeholder="우편번호" aria-label="우편번호" onClick={() => setFind(true)} /><button type="button" className="btn t" onClick={() => setFind(true)}>주소 검색</button></div>}
@@ -50,5 +52,5 @@ export function OfficeForm({ office, reload }: { office?: Office; reload: () => 
       <div className="f"><label htmlFor="o-memo">메모 (광고에는 나오지 않아요)</label><textarea id="o-memo" rows={3} maxLength={MEMO_MAX} value={v.memo} onChange={(e) => put({ memo: e.target.value })} /></div>
       {fail && <p className="note bad" role="alert">{fail}</p>}
       <button className="btn" disabled={busy}>{busy ? "저장하는 중" : "저장하기"}</button>
-    </form>{find && <AddressSearch onClose={() => setFind(false)} onPick={({ zip, addr }) => { put({ zip, addr }); setFind(false); setTimeout(() => document.getElementById("o-addr2")?.focus(), 0); }} />}</>;
+    </form>{load && <BrokerSearch have={list} onClose={() => setLoad(false)} onPick={(b) => { const o = clean({ ...v, name: b.name, rep: b.rep, reg: b.reg, tel: b.tel, addr: b.addr, addr2: b.addr2, zip: "" }); set(o); setLoad(false); const bad = check(o); setErr({}); const no = FIELDS.filter((f) => bad[f.k]).map((f) => f.label); setFrom(`${b.date ? `${b.date} 기준 자료예요. ` : ""}${no.length ? `${no.join(", ")}은(는) 자료에 없거나 모양이 달라 직접 적어 주세요.` : "지금과 다른 곳이 없는지 확인하고 저장해 주세요."}`); setTimeout(() => document.getElementById(`o-${FIELDS.find((f) => bad[f.k])?.k ?? "name"}`)?.focus(), 0); }} />}{find && <AddressSearch onClose={() => setFind(false)} onPick={({ zip, addr }) => { put({ zip, addr }); setFind(false); setTimeout(() => document.getElementById("o-addr2")?.focus(), 0); }} />}</>;
 }

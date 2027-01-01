@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { app } from "../worker/app.ts";
 import type { Store } from "../worker/store.ts";
 import { check, clean, fullAddr } from "../shared/office.ts";
+import { isArea, looksReg, match, names, split, toBroker } from "../shared/broker.ts";
 import { clean as cleanL, lacks, lines, won } from "../shared/listing.ts";
 import { caret, tel } from "../shared/tel.ts";
 
@@ -114,4 +115,27 @@ test("매물을 저장하고 고치고 지우며, 매물이 있는 사무소는 
   assert.equal((await call(`/offices/${o.id}`, { method: "DELETE" })).status, 409); assert.equal((await (await call("/offices")).json() as any).length, 1);
   assert.equal((await call(`/listings/${l.id}`, { method: "PUT", body: { ...apt, office: o.id } })).status, 200); assert.equal((await (await call("/listings")).json() as any)[0].data.rent, "80");
   await call(`/listings/${l.id}`, { method: "DELETE" }); assert.equal((await call(`/listings/${l.id}`, { method: "PUT", body: { ...apt, office: o.id } })).status, 404); assert.equal((await call(`/offices/${o.id}`, { method: "DELETE" })).status, 200);
+});
+
+const S = (a: string) => { const x = split(a); return [x.addr, x.addr2]; };
+test("공공자료 주소를 상세 주소와 나눈다", () => {
+  assert.deepEqual(S("경상북도 경산시 서상길 26 , 가동 103호"), ["경상북도 경산시 서상길 26", "가동 103호"]); assert.deepEqual(S("경상북도 경산시 대학로44길 5"), ["경상북도 경산시 대학로44길 5", ""]);
+  assert.deepEqual(S("울산광역시 중구 곽남길 40 (남외동)"), ["울산광역시 중구 곽남길 40 (남외동)", ""]); assert.deepEqual(S("경상북도 경산시 경청로217길 11-12 , 101호 (백천동)"), ["경상북도 경산시 경청로217길 11-12 (백천동)", "101호"]);
+  assert.deepEqual(S("경상북도 경산시 진량읍 공단2로3길 18-5"), ["경상북도 경산시 진량읍 공단2로3길 18-5", ""]); assert.deepEqual(S("경기도 어디 산 1"), ["경기도 어디 산 1", ""]);
+});
+test("불러온 사무소를 이름 일부, 대표, 길 이름으로 거른다", () => {
+  const l = [["제일하늘공인중개사사무소", "김"], ["하늘 공인중개사사무소", "이순"], ["바다부동산", "하늘이"]].map(([medOfficeNm, rprsvNm]) => toBroker({ medOfficeNm, rprsvNm, estblRegNo: "1", lctnRoadNmAddr: "서울 마포구 망원로 1" }));
+  assert.deepEqual(match(l, "하늘").map((b) => b.rep), ["이순", "김", "하늘이"]); assert.equal(match(l, "하늘공인 망원로").length, 2); assert.equal(match(l, "없음").length, 0); assert.equal(match(l, " ").length, 3);
+  assert.ok(isArea("경상남도") && isArea("서울특별시 마포구") && !isArea("서울특별시 종로구")); assert.ok(names("하늘").includes("하늘공인중개사사무소")); assert.deepEqual(names("하늘공인중개사사무소"), ["하늘공인중개사사무소"]); assert.ok(looksReg("가31-11-289") && !looksReg("1등부동산"));
+});
+test("공공자료를 로그인한 사람에게만 주고, 실패하면 인증키 없이 까닭을 알린다", async () => {
+  const was = globalThis.fetch, KEY = "se+cret/key=="; let asked = "", reply = () => Response.json({ header: { resultCode: "00" }, body: { items: { item: [{ medOfficeNm: "하늘", estblRegNo: "1-1", insttNm: "x" }] }, totalCount: "1" } }); const e = { ...env, DATA_GO_KR_KEY: encodeURIComponent(KEY) };
+  assert.equal((await call("/brokers?area=서울특별시 마포구", { cookie: "", env: e })).status, 401); cookie = /mh_s=[^;]+/.exec((await login()).headers.get("set-cookie")!)![0];
+  globalThis.fetch = (async (u: any) => { asked = String(u); return reply(); }) as any;
+  try {
+    assert.equal((await (await call("/brokers?area=서울특별시 마포구&p=2", { env: e })).json() as any).rows[0].name, "하늘"); const q = new URL(asked).searchParams; assert.equal(q.get("serviceKey"), KEY); assert.equal(q.get("instt_nm"), "서울특별시 마포구"); assert.equal(q.get("pageNo"), "2");
+    assert.equal((await call("/brokers?area=없는곳", { env: e })).status, 400); assert.equal((await call("/brokers?q=가", { env: e })).status, 400); assert.equal((await (await call("/brokers?q=하늘", { env: e })).json() as any).total, 1); assert.equal((await call("/brokers?q=하늘")).status, 503);
+    for (const r of [() => new Response("<OpenAPI_ServiceResponse><returnReasonCode>30</returnReasonCode></OpenAPI_ServiceResponse>"), () => { throw new Error(`fail ${asked}`); }]) { reply = r as any; const x = await call("/brokers?q=하늘", { env: e }), t = await x.text(); assert.equal(x.status, 503); assert.ok(!t.includes("cret")); }
+    reply = () => Response.json({ header: { resultCode: "03" } }); assert.equal((await (await call("/brokers?q=하늘", { env: e })).json() as any).total, 0);
+  } finally { globalThis.fetch = was; }
 });

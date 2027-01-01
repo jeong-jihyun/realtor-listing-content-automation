@@ -52,7 +52,7 @@ function App() {
       : item ? <ListingView item={item} office={list.find((o) => o.id === item.data.office)} reload={reload} />
       : path === "/make" ? <Soon title="콘텐츠 제작" photo="seongsu-a" step="4단계" text="확인된 매물 정보와 사진으로 블로그 글과 숏폼 대본을 만듭니다." />
       : path === "/approvals" ? <Soon title="승인" photo="eunpyeong-a" step="5단계" text="중개사에게 링크를 보내 승인이나 수정 요청을 받습니다." />
-      : id === "new" ? <OfficeForm key="new" reload={reload} />
+      : id === "new" ? <OfficeForm key="new" list={list} reload={reload} />
       : one ? <OfficeForm key={one.id} office={one} reload={reload} />
       : path === "/settings" ? <><Top title="설정" /><Offices list={list} reload={reload} /><section className="sec card col" style={{ maxWidth: 640 }}><div><h3>로그인한 계정</h3><p>{me.user.name}</p><p className="m">{me.user.email}</p></div><button className="btn s" onClick={out}>로그아웃</button></section></>
       : <><Top title="없는 화면이에요" /><A to="/" className="btn t">홈으로 가기</A></>}</main><Toast /></>;

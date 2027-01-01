@@ -2,7 +2,8 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { check, clean, regKey, type Office } from "../shared/office.ts";
 import { clean as cleanL, wrong, type Listing } from "../shared/listing.ts";
-import { ask } from "./brokers.ts";
+import { PAGE, isArea, looksReg, names, toBroker, type Broker } from "../shared/broker.ts";
+import { SourceError, ask, type Why } from "./brokers.ts";
 import type { Store } from "./store.ts";
 
 export type Env = { DB: Store; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; ADMIN_EMAILS?: string; DATA_GO_KR_KEY?: string };
@@ -73,11 +74,11 @@ app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
 
 app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), missing: missing(c.env), secretShape: shaped(c.env), user: u && { name: u.name, email: u.email } }); });
 
-// 임시: 자료에 들어 있는 지역 이름과 건수만 셉니다
+// 임시: 진짜 자료가 사무소 칸에 맞는지 건수로 봅니다
 app.get("/broker-check", async (c) => {
-  const from = Math.min(80, Math.max(1, Number(c.req.query("p")) || 1)), n: Record<string, [number, number]> = {}, bad: number[] = [];
-  await Promise.all([0, 1, 2, 3, 4, 5].map(async (i) => { try { for (const r of (await ask(c.env.DATA_GO_KR_KEY, { numOfRows: "1000", pageNo: String(from + i) })).rows) { const x = (n[r.insttNm] ??= [0, 0]); x[0]++; if (r.telno) x[1]++; } } catch { bad.push(from + i); } }));
-  return c.json({ n, bad });
+  const t = Date.now(), area = c.req.query("a") ?? "", p = c.req.query("p") ?? "1"; if (!isArea(area)) return c.json({ error: "지역" }, 400);
+  const r = await ask(c.env.DATA_GO_KR_KEY, { instt_nm: area, numOfRows: String(PAGE), pageNo: p }), l = r.rows.map(toBroker), ms = Date.now() - t, e = l.map((b) => [b, check(clean({ ...b }))] as const), n = (k: string) => e.filter(([, x]) => k in x);
+  return c.json({ total: r.total, got: l.length, ms, notel: l.filter((b) => !b.tel).length, badtel: n("tel").filter(([b]) => b.tel).map(([b]) => b.tel).slice(0, 8), badreg: n("reg").length, regs: n("reg").map(([b]) => b.reg).slice(0, 8), badname: n("name").length, badrep: n("rep").length, badaddr: n("addr").length, nosplit: l.filter((b) => !b.addr2).length, odd: l.filter((b) => !/\d/.test(b.addr) || b.addr.length > 60 || b.addr2.length > 40).map((b) => b.addr + "|" + b.addr2).slice(0, 8), some: l.slice(0, 4).map((b) => b.addr + "|" + b.addr2) });
 });
 app.get("/auth/google", async (c) => {
   if (!ready(c.env)) return c.redirect("/login?e=ready");
@@ -144,6 +145,20 @@ app.delete("/offices/:id", async (c) => {
   const d = await db(c), id = c.req.param("id"), [{ n }] = await d.all<{ n: number }>("select count(*) as n from listings where office_id = ?", id);
   if (n) return c.json({ error: `이 사무소의 매물이 ${n}건 있어 지울 수 없어요. 매물을 먼저 다른 사무소로 바꿔 주세요.` }, 409);
   await d.run(["delete from offices where id = ? and not exists (select 1 from listings where office_id = ?)", id, id]); return c.json({ ok: true });
+});
+
+const SORRY: Record<Why, string> = { nokey: "공공자료 인증키가 아직 연결되지 않았어요. 직접 적어 주세요.", key: "공공자료 인증키가 통하지 않아요. 신청한 지 얼마 안 됐다면 조금 뒤 다시 해 주세요.", limit: "오늘 쓸 수 있는 조회 횟수를 다 썼어요. 내일 다시 하거나 직접 적어 주세요.", down: "공공자료가 지금 답하지 않아요. 조금 뒤 다시 하거나 직접 적어 주세요." };
+app.use("/brokers", need);
+// area=지역과 p=쪽으로 한 지역을 나눠 받거나, q=이름 전체·등록번호로 전국에서 찾습니다
+app.get("/brokers", async (c) => {
+  const area = c.req.query("area") ?? "", q = (c.req.query("q") ?? "").trim().slice(0, 40), p = Math.min(20, Math.max(1, Number(c.req.query("p")) || 1)), key = c.env.DATA_GO_KR_KEY;
+  if (area ? !isArea(area) : q.length < 2) return c.json({ error: "지역이나 이름을 다시 확인해 주세요." }, 400);
+  try {
+    if (area) { const r = await ask(key, { instt_nm: area, numOfRows: String(PAGE), pageNo: String(p) }); return c.json({ total: r.total, rows: r.rows.map(toBroker) }); }
+    const got = await Promise.all((looksReg(q) ? [{ estblRegNo: q }] : names(q).map((medOfficeNm) => ({ medOfficeNm }))).map((x) => ask(key, { ...x, numOfRows: "100" })));
+    const rows = new Map<string, Broker>(); for (const r of got) for (const x of r.rows) { const b = toBroker(x); rows.set(`${regKey(b.reg)}|${b.name}`, b); }
+    return c.json({ total: rows.size, rows: [...rows.values()] });
+  } catch (e) { const why = e instanceof SourceError ? e.why : "down"; console.error(`[brokers] ${why}`); return c.json({ error: SORRY[why] }, 503); }
 });
 
 app.use("/listings/*", need);
