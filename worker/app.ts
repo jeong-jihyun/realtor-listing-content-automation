@@ -17,10 +17,16 @@ const TABLES = [
   "create table if not exists sessions (hash text primary key, user_id text not null references users(id) on delete cascade, expires_at integer not null)",
   "create table if not exists offices (id text primary key, name text not null, rep text not null, reg text not null, reg_key text not null unique, tel text not null, addr text not null, memo text not null default '', created_by text not null, created_at integer not null, updated_at integer not null)",
 ];
+// 이미 만들어진 표에 나중에 더한 칸. 지우지 말고 아래에 이어 적으세요
+const ADDED: [table: string, column: string, type: string][] = [["offices", "zip", "text not null default ''"], ["offices", "addr2", "text not null default ''"]];
 const made = new WeakSet<object>();
 async function db(c: C) {
   const d = c.env.DB;
-  if (!made.has(d.key)) { await d.run(...TABLES.map((t) => [t] as [string])); made.add(d.key); }
+  if (!made.has(d.key)) { 
+    await d.run(...TABLES.map((t) => [t] as [string]));
+    for (const [table, column, type] of ADDED) if (!(await d.all("select 1 from pragma_table_info(?) where name = ?", table, column)).length) await d.run([`alter table ${table} add column ${column} ${type}`]);
+    made.add(d.key);
+  }
   return d;
 }
 
@@ -95,7 +101,7 @@ app.post("/auth/logout", async (c) => {
   return c.json({ ok: true });
 });
 
-const COLS = "id, name, rep, reg, tel, addr, memo";
+const COLS = "id, name, rep, reg, tel, zip, addr, addr2, memo";
 const body = (c: C) => c.req.json().catch(() => null);
 const taken = (e: unknown) => String((e as Error)?.message).includes("UNIQUE");
 const DUP = { errors: { reg: "이미 등록한 사무소의 등록번호입니다" } };
@@ -107,7 +113,7 @@ app.post("/offices", async (c) => {
   const o = clean(await body(c)), errors = check(o);
   if (Object.keys(errors).length) return c.json({ errors }, 422);
   const id = crypto.randomUUID(), now = Date.now();
-  try { await (await db(c)).run(["insert into offices (id, name, rep, reg, reg_key, tel, addr, memo, created_by, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", id, o.name, o.rep, o.reg, regKey(o.reg), o.tel, o.addr, o.memo, c.get("user").id, now, now]); }
+  try { await (await db(c)).run(["insert into offices (id, name, rep, reg, reg_key, tel, zip, addr, addr2, memo, created_by, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", id, o.name, o.rep, o.reg, regKey(o.reg), o.tel, o.zip, o.addr, o.addr2, o.memo, c.get("user").id, now, now]); }
   catch (e) { if (taken(e)) return c.json(DUP, 409); throw e; }
   return c.json({ id, ...o }, 201);
 });
@@ -115,7 +121,7 @@ app.put("/offices/:id", async (c) => {
   const o = clean(await body(c)), errors = check(o);
   if (Object.keys(errors).length) return c.json({ errors }, 422);
   try {
-    const n = await (await db(c)).run(["update offices set name = ?, rep = ?, reg = ?, reg_key = ?, tel = ?, addr = ?, memo = ?, updated_at = ? where id = ?", o.name, o.rep, o.reg, regKey(o.reg), o.tel, o.addr, o.memo, Date.now(), c.req.param("id")]);
+    const n = await (await db(c)).run(["update offices set name = ?, rep = ?, reg = ?, reg_key = ?, tel = ?, zip = ?, addr = ?, addr2 = ?, memo = ?, updated_at = ? where id = ?", o.name, o.rep, o.reg, regKey(o.reg), o.tel, o.zip, o.addr, o.addr2, o.memo, Date.now(), c.req.param("id")]);
     if (!n) return c.json({ error: "이미 지워진 사무소입니다." }, 404);
   } catch (e) { if (taken(e)) return c.json(DUP, 409); throw e; }
   return c.json({ id: c.req.param("id"), ...o });

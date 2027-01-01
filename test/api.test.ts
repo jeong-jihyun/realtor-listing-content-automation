@@ -3,15 +3,17 @@ import { after, before, test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { app } from "../worker/app.ts";
 import type { Store } from "../worker/store.ts";
-import { check, clean } from "../shared/office.ts";
+import { check, clean, fullAddr } from "../shared/office.ts";
+import { caret, tel } from "../shared/tel.ts";
 
 const O = "https://app.test", good = { name: "망원하늘 공인중개사사무소", rep: "김하늘", reg: "11440-2024-00001", tel: "02-555-0142", addr: "서울 마포구 망원동 1-1" };
 const lite = new DatabaseSync(":memory:");
-const DB: Store = {
+const lite2 = (lite: DatabaseSync): Store => ({
   key: lite,
   all: async (sql, ...v) => lite.prepare(sql).all(...v) as any,
   run: async (...list) => { lite.exec("begin"); try { let n = 0; for (const [sql, ...v] of list) n = Number(lite.prepare(sql).run(...v).changes); lite.exec("commit"); return n; } catch (e) { lite.exec("rollback"); throw e; } },
-};
+});
+const DB = lite2(lite);
 let env: any, cookie = "", who = { sub: "g1", name: "운영자", email: "Boss@test.kr", email_verified: true };
 const call = (path: string, o: { method?: string; body?: unknown; cookie?: string; origin?: string | null; env?: any } = {}) =>
   app.request(`${O}/api${path}`, { method: o.method, body: o.body === undefined ? undefined : JSON.stringify(o.body), headers: { cookie: o.cookie ?? cookie, ...(o.origin === null ? {} : { origin: o.origin ?? O }) } }, o.env ?? env);
@@ -61,4 +63,20 @@ test("전화번호와 등록번호 모양", () => {
   for (const tel of ["02-555-0142", "0212345678", "010-1234-5678", "1588-0000", "031-123-4567"]) assert.equal(check(clean({ ...good, tel })).tel, undefined, tel);
   for (const tel of ["", "12", "전화"]) assert.ok(check(clean({ ...good, tel })).tel, tel);
   assert.equal(check(clean({ ...good, reg: "가1234-567" })).reg, undefined); assert.ok(check(clean({ ...good, reg: "등록번호없음" })).reg);
+});
+
+test("전화번호에 줄표를 자동으로 넣는다", () => {
+  for (const [a, b] of [["02", "02"], ["025550142", "02-555-0142"], ["0255501", "02-555-01"], ["0212345678", "02-1234-5678"], ["01012345678", "010-1234-5678"], ["0311234567", "031-123-4567"], ["15880000", "1588-0000"], ["050712345678", "0507-1234-5678"], ["010-1234-5678999", "010-1234-5678"], ["전화 02)555-0142", "02-555-0142"]]) assert.equal(tel(a), b, a);
+  assert.equal(caret("02-5", "02-555-0142"), 4); assert.equal(caret("", "02-1"), 0);
+});
+test("우편번호와 상세 주소를 저장하고, 전에 만든 표에도 칸을 더한다", async () => {
+  const old = new DatabaseSync(":memory:"); old.exec("create table offices (id text primary key, name text not null, rep text not null, reg text not null, reg_key text not null unique, tel text not null, addr text not null, memo text not null default '', created_by text not null, created_at integer not null, updated_at integer not null)");
+  old.exec("insert into offices values ('a','옛 사무소','김','1-2345','12345','02-555-0142','서울 어딘가','','u',1,1)");
+  const e2 = { ...env, DB: lite2(old) }; who = { ...who, email: "boss@test.kr" };
+  const a = await call("/auth/google", { env: e2 }), st = a.headers.get("set-cookie")!.split(";")[0], state = new URL(a.headers.get("location")!).searchParams.get("state");
+  const ck = /mh_s=[^;]+/.exec((await call(`/auth/google/callback?code=1&state=${state}`, { cookie: st, env: e2 })).headers.get("set-cookie")!)![0];
+  const list = await (await call("/offices", { cookie: ck, env: e2 })).json() as any; assert.equal(list[0].name, "옛 사무소"); assert.equal(list[0].zip, "");
+  const r = await (await call("/offices", { method: "POST", cookie: ck, env: e2, body: { ...good, tel: "025550142", zip: "04001", addr2: "1층" } })).json() as any;
+  assert.deepEqual([r.tel, r.zip, r.addr2], ["02-555-0142", "04001", "1층"]); assert.equal(fullAddr(r), "(04001) 서울 마포구 망원동 1-1, 1층");
+  assert.equal(clean({ ...good, zip: "12" }).zip, "");
 });
