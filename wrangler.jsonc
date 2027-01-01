@@ -9,7 +9,6 @@
   // 데이터 저장소(SQLite). 배포할 때 자동으로 만들어집니다. exports의 Data를 지우면 데이터가 사라질 수 있으니 그대로 두세요
   "durable_objects": { "bindings": [{ "name": "DATA", "class_name": "Data" }] },
   "exports": { "Data": { "type": "durable-object", "storage": "sqlite" } },
-  // 클라이언트 ID는 로그인 주소에 공개되는 값입니다. GOOGLE_CLIENT_SECRET과 ADMIN_EMAILS는 여기 적지 말고 Cloudflare 화면의 Variables and Secrets에 Secret으로 넣으세요
-  "vars": { "GOOGLE_CLIENT_ID": "438687143707-npnbhi5psd90uu5rfn2ohdrf4tkp8r54.apps.googleusercontent.com" },
+  // 로그인 값 세 개(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ADMIN_EMAILS)는 Cloudflare 화면의 런타임 변수 및 시크릿에 Secret으로 넣습니다. 여기에 같은 이름으로 적으면 그 값이 덮어써집니다
   "observability": { "enabled": true }
 }
