@@ -4,15 +4,18 @@ import { DatabaseSync } from "node:sqlite";
 import { app } from "../worker/app.ts";
 import type { Store } from "../worker/store.ts";
 import { check, clean, fullAddr } from "../shared/office.ts";
+import { cleanMasks, cleanMeta, hasExif, strip } from "../shared/photo.ts";
+import { isArea, looksReg, match, names, split, toBroker } from "../shared/broker.ts";
 import { clean as cleanL, lacks, lines, won } from "../shared/listing.ts";
 import { caret, tel } from "../shared/tel.ts";
 
 const O = "https://app.test", good = { name: "망원하늘 공인중개사사무소", rep: "김하늘", reg: "11440-2024-00001", tel: "02-555-0142", addr: "서울 마포구 망원동 1-1" };
 const lite = new DatabaseSync(":memory:");
+const bin = (v: any[]) => v.map((x) => (x instanceof ArrayBuffer ? new Uint8Array(x) : x)); // node:sqlite는 ArrayBuffer를 바로 받지 않습니다
 const lite2 = (lite: DatabaseSync): Store => ({
   key: lite,
-  all: async (sql, ...v) => lite.prepare(sql).all(...v) as any,
-  run: async (...list) => { lite.exec("begin"); try { let n = 0; for (const [sql, ...v] of list) n = Number(lite.prepare(sql).run(...v).changes); lite.exec("commit"); return n; } catch (e) { lite.exec("rollback"); throw e; } },
+  all: async (sql, ...v) => lite.prepare(sql).all(...bin(v)) as any,
+  run: async (...list) => { lite.exec("begin"); try { let n = 0; for (const [sql, ...v] of list) n = Number(lite.prepare(sql).run(...bin(v)).changes); lite.exec("commit"); return n; } catch (e) { lite.exec("rollback"); throw e; } },
 });
 const DB = lite2(lite);
 let env: any, cookie = "", who = { sub: "g1", name: "운영자", email: "Boss@test.kr", email_verified: true };
@@ -114,4 +117,51 @@ test("매물을 저장하고 고치고 지우며, 매물이 있는 사무소는 
   assert.equal((await call(`/offices/${o.id}`, { method: "DELETE" })).status, 409); assert.equal((await (await call("/offices")).json() as any).length, 1);
   assert.equal((await call(`/listings/${l.id}`, { method: "PUT", body: { ...apt, office: o.id } })).status, 200); assert.equal((await (await call("/listings")).json() as any)[0].data.rent, "80");
   await call(`/listings/${l.id}`, { method: "DELETE" }); assert.equal((await call(`/listings/${l.id}`, { method: "PUT", body: { ...apt, office: o.id } })).status, 404); assert.equal((await call(`/offices/${o.id}`, { method: "DELETE" })).status, 200);
+});
+
+const S = (a: string) => { const x = split(a); return [x.addr, x.addr2]; };
+test("공공자료 주소를 상세 주소와 나눈다", () => {
+  assert.deepEqual(S("경상북도 경산시 서상길 26 , 가동 103호"), ["경상북도 경산시 서상길 26", "가동 103호"]); assert.deepEqual(S("경상북도 경산시 대학로44길 5"), ["경상북도 경산시 대학로44길 5", ""]);
+  assert.deepEqual(S("울산광역시 중구 곽남길 40 (남외동)"), ["울산광역시 중구 곽남길 40 (남외동)", ""]); assert.deepEqual(S("경상북도 경산시 경청로217길 11-12 , 101호 (백천동)"), ["경상북도 경산시 경청로217길 11-12 (백천동)", "101호"]);
+  assert.deepEqual(S("경상북도 경산시 진량읍 공단2로3길 18-5"), ["경상북도 경산시 진량읍 공단2로3길 18-5", ""]); assert.deepEqual(S("경기도 어디 산 1"), ["경기도 어디 산 1", ""]);
+});
+test("불러온 사무소를 이름 일부, 대표, 길 이름으로 거른다", () => {
+  const l = [["제일하늘공인중개사사무소", "김"], ["하늘 공인중개사사무소", "이순"], ["바다부동산", "하늘이"]].map(([medOfficeNm, rprsvNm]) => toBroker({ medOfficeNm, rprsvNm, estblRegNo: "1", lctnRoadNmAddr: "서울 마포구 망원로 1" }));
+  assert.deepEqual(match(l, "하늘").map((b) => b.rep), ["이순", "김", "하늘이"]); assert.equal(match(l, "하늘공인 망원로").length, 2); assert.equal(match(l, "없음").length, 0); assert.equal(match(l, " ").length, 3);
+  assert.ok(isArea("경상남도") && isArea("서울특별시 마포구") && !isArea("서울특별시 종로구")); assert.ok(names("하늘").includes("하늘공인중개사사무소")); assert.deepEqual(names("하늘공인중개사사무소"), ["하늘공인중개사사무소"]); assert.ok(looksReg("가31-11-289") && !looksReg("1등부동산"));
+});
+test("공공자료를 로그인한 사람에게만 주고, 실패하면 인증키 없이 까닭을 알린다", async () => {
+  const was = globalThis.fetch, KEY = "se+cret/key=="; let asked = "", reply = () => Response.json({ header: { resultCode: "00" }, body: { items: { item: [{ medOfficeNm: "하늘", estblRegNo: "1-1", insttNm: "x" }] }, totalCount: "1" } }); const e = { ...env, DATA_GO_KR_KEY: encodeURIComponent(KEY) };
+  assert.equal((await call("/brokers?area=서울특별시 마포구", { cookie: "", env: e })).status, 401); cookie = /mh_s=[^;]+/.exec((await login()).headers.get("set-cookie")!)![0];
+  globalThis.fetch = (async (u: any) => { asked = String(u); return reply(); }) as any;
+  try {
+    assert.equal((await (await call("/brokers?area=서울특별시 마포구&p=2", { env: e })).json() as any).rows[0].name, "하늘"); const q = new URL(asked).searchParams; assert.equal(q.get("serviceKey"), KEY); assert.equal(q.get("instt_nm"), "서울특별시 마포구"); assert.equal(q.get("pageNo"), "2");
+    assert.equal((await call("/brokers?area=없는곳", { env: e })).status, 400); assert.equal((await call("/brokers?q=가", { env: e })).status, 400); assert.equal((await (await call("/brokers?q=하늘", { env: e })).json() as any).total, 1); assert.equal((await call("/brokers?q=하늘")).status, 503);
+    for (const r of [() => new Response("<OpenAPI_ServiceResponse><returnReasonCode>30</returnReasonCode></OpenAPI_ServiceResponse>"), () => { throw new Error(`fail ${asked}`); }]) { reply = r as any; const x = await call("/brokers?q=하늘", { env: e }), t = await x.text(); assert.equal(x.status, 503); assert.ok(!t.includes("cret")); }
+    reply = () => Response.json({ header: { resultCode: "03" } }); assert.equal((await (await call("/brokers?q=하늘", { env: e })).json() as any).total, 0);
+  } finally { globalThis.fetch = was; }
+});
+
+const jpg = (...b: number[]) => Uint8Array.from([0xff, 0xd8, 0xff, ...b, ...Array(200).fill(7)]);
+test("사진의 원본과 가린 사진을 함께 보관하고, 매물을 지우면 같이 지운다", async () => {
+  const dbs = new Map<string, DatabaseSync>(), FILES = (id: string) => { if (!dbs.has(id)) dbs.set(id, new DatabaseSync(":memory:")); return lite2(dbs.get(id)!); }, e = { ...env, FILES };
+  cookie = /mh_s=[^;]+/.exec((await login()).headers.get("set-cookie")!)![0]; const l = await (await call("/listings", { method: "POST", body: { kind: "apt", deal: "sale" } })).json() as any;
+  const send = (path: string, method: string, o: Uint8Array, m: Uint8Array, x: object = {}, ck = cookie) => app.request(`${O}/api${path}`, { method, headers: { cookie: ck, origin: O, "x-photo": JSON.stringify({ w: 800, h: 600, n: o.length, masks: [[0.1, 0.1, 0.2, 0.2]], ...x }) }, body: new Blob([o as any, m as any]) }, e);
+  const A = jpg(0xdb, 1), M = jpg(0xdb, 2), up = `/listings/${l.id}/photos`, none = new Uint8Array();
+  assert.equal((await send(up, "POST", A, M, {}, "")).status, 401); const r = await send(up, "POST", A, M); assert.equal(r.status, 201); const p = await r.json() as any; assert.equal(p.checked, false);
+  assert.equal((await send(up, "POST", jpg(0xe1, 0, 10), M)).status, 422, "위치 정보가 남은 사진"); assert.equal((await send(up, "POST", none, M)).status, 422); assert.equal((await send(up, "POST", A, Uint8Array.from([1, 2, 3]))).status, 422); assert.equal((await send("/listings/none/photos", "POST", A, M)).status, 404);
+  const get = async (k: string, ck = cookie) => { const x = await call(`/photos/${p.id}/${k}`, { env: e, cookie: ck }); return [x.status, x.headers.get("cache-control"), new Uint8Array(await x.arrayBuffer())] as const; };
+  assert.deepEqual((await get("o"))[2], A); const m = await get("m"); assert.deepEqual(m[2], M); assert.match(m[1]!, /private/); assert.equal((await get("o", ""))[0], 401); assert.equal((await get("x"))[0], 404);
+  const N = jpg(0xdb, 3), u = await (await send(`/photos/${p.id}`, "PUT", none, N, { checked: true, masks: [] })).json() as any; assert.deepEqual([u.checked, u.v, u.masks], [true, 2, []]); assert.deepEqual((await get("m"))[2], N); assert.deepEqual((await get("o"))[2], A);
+  const q = await (await send(up, "POST", A, M)).json() as any; await call(up, { method: "PUT", env: e, body: { ids: [q.id, p.id] } }); assert.deepEqual((await (await call("/photos", { env: e })).json() as any).map((x: any) => x.id), [q.id, p.id]);
+  await call(`/photos/${q.id}`, { method: "DELETE", env: e }); assert.equal(dbs.get(l.id)!.prepare("select count(*) as n from files").get()!.n, 2);
+  for (let i = 0; i < 19; i++) await send(up, "POST", A, M); assert.equal((await send(up, "POST", A, M)).status, 409);
+  await call(`/listings/${l.id}`, { method: "DELETE", env: e }); assert.equal(dbs.get(l.id)!.prepare("select count(*) as n from files").get()!.n, 0); assert.equal((await get("m"))[0], 404);
+});
+test("가린 자리는 사진 안으로 맞추고 이상한 값은 버린다", () => {
+  assert.deepEqual(cleanMasks([[-0.1, 0.5, 0.3, 0.9], [0.5, 0.5, 0.001, 0.2], ["a", 1, 1, 1], [0, 0, NaN, 1], "x"]), [[0, 0.5, 0.2, 0.5]]); assert.deepEqual(cleanMasks("x"), []); assert.equal(cleanMeta({ w: 0, h: 1, n: 1 }), null);
+});
+test("사진에 남은 찍은 곳·기기 정보를 떼어 낸다", () => {
+  const body = [0xff, 0xdb, 0, 3, 9, 0xff, 0xda, 0, 2, 1, 2, 3], dirty = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 3, 5, 0xff, 0xe1, 0, 4, 8, 8, 0xff, 0xed, 0, 2, ...body]).buffer; assert.equal(hasExif(dirty), true);
+  const c = strip(dirty); assert.equal(hasExif(c), false); assert.deepEqual([...new Uint8Array(c)], [0xff, 0xd8, 0xff, 0xe0, 0, 3, 5, ...body]);
 });
