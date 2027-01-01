@@ -78,7 +78,7 @@ let probe: { at: number; out: unknown } | null = null;
 app.get("/broker-check", async (c) => {
   if (probe && Date.now() - probe.at < 60000) return c.json(probe.out);
   const out: Record<string, unknown> = {}; probe = { at: Date.now(), out };
-  for (const [n, q] of Object.entries({ all: {}, exact: { medOfficeNm: "소월공인중개사사무소" }, part: { medOfficeNm: "소월" }, reg: { estblRegNo: "47290-2026-00028" }, addr: { lctnRoadNmAddr: "하양읍" }, inst: { instt_nm: "서울특별시 마포구" } })) {
+  for (const [n, q] of Object.entries<Record<string, string>>({ all: {}, exact: { medOfficeNm: "소월공인중개사사무소" }, part: { medOfficeNm: "소월" }, reg: { estblRegNo: "47290-2026-00028" }, addr: { lctnRoadNmAddr: "하양읍" }, inst: { instt_nm: "서울특별시 마포구" } })) {
     const t = Date.now(); try { const r = await ask(c.env.DATA_GO_KR_KEY, { ...q, numOfRows: "3" }); out[n] = { total: r.total, ms: Date.now() - t, keys: Object.keys(r.rows[0] ?? {}), first: r.rows[0]?.medOfficeNm ?? r.rows[0]?.MED_OFFICE_NM, inst: r.rows[0]?.instt_nm }; } catch (e) { out[n] = e instanceof SourceError ? e.why : "error"; if (n === "all") break; }
   }
   return c.json(out);
