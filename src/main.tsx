@@ -47,4 +47,4 @@ function App() {
       : path === "/settings" ? <><Top title="설정" /><Offices list={list} reload={reload} /><section className="sec card col" style={{ maxWidth: 640 }}><div><h3>로그인한 계정</h3><p>{me.user.name}</p><p className="m">{me.user.email}</p></div><button className="btn s" onClick={out}>로그아웃</button></section></>
       : <><Top title="없는 화면이에요" /><A to="/" className="btn t">홈으로 가기</A></>}</main><Toast /></>;
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(location.pathname === "/check" ? <><main><OfficeForm reload={async () => {}} /></main><Toast /></> : <App />);
