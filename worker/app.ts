@@ -1,6 +1,7 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { check, clean, regKey, type Office } from "../shared/office.ts";
+import { clean as cleanL, wrong, type Listing } from "../shared/listing.ts";
 import type { Store } from "./store.ts";
 
 export type Env = { DB: Store; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; ADMIN_EMAILS?: string };
@@ -16,6 +17,8 @@ const TABLES = [
   "create table if not exists users (id text primary key, sub text not null unique, name text not null, email text not null, created_at integer not null)",
   "create table if not exists sessions (hash text primary key, user_id text not null references users(id) on delete cascade, expires_at integer not null)",
   "create table if not exists offices (id text primary key, name text not null, rep text not null, reg text not null, reg_key text not null unique, tel text not null, addr text not null, memo text not null default '', created_by text not null, created_at integer not null, updated_at integer not null)",
+  // 매물 항목은 종류마다 달라 data 한 칸에 JSON으로 둡니다. 모양은 shared/listing.ts가 지킵니다
+  "create table if not exists listings (id text primary key, office_id text not null, data text not null, created_by text not null, created_at integer not null, updated_at integer not null)",
 ];
 // 이미 만들어진 표에 나중에 더한 칸. 지우지 말고 아래에 이어 적으세요
 const ADDED: [table: string, column: string, type: string][] = [["offices", "zip", "text not null default ''"], ["offices", "addr2", "text not null default ''"]];
@@ -130,4 +133,31 @@ app.put("/offices/:id", async (c) => {
   } catch (e) { if (taken(e)) return c.json(DUP, 409); throw e; }
   return c.json({ id: c.req.param("id"), ...o });
 });
-app.delete("/offices/:id", async (c) => { await (await db(c)).run(["delete from offices where id = ?", c.req.param("id")]); return c.json({ ok: true }); });
+app.delete("/offices/:id", async (c) => {
+  const d = await db(c), id = c.req.param("id"), [{ n }] = await d.all<{ n: number }>("select count(*) as n from listings where office_id = ?", id);
+  if (n) return c.json({ error: `이 사무소의 매물이 ${n}건 있어 지울 수 없어요. 매물을 먼저 다른 사무소로 바꿔 주세요.` }, 409);
+  await d.run(["delete from offices where id = ? and not exists (select 1 from listings where office_id = ?)", id, id]); return c.json({ ok: true });
+});
+
+app.use("/listings/*", need);
+app.use("/listings", need);
+app.get("/listings", async (c) => c.json((await (await db(c)).all<{ id: string; data: string; updated_at: number }>("select id, data, updated_at from listings order by updated_at desc")).map((r): Listing => ({ ...r, data: cleanL(JSON.parse(r.data)) }))));
+/** 저장할 값을 정리하고, 잘못이 있으면 알려 줄 내용을 함께 돌려줍니다 */
+async function take(c: C) {
+  const data = cleanL(await body(c)), errors = wrong(data);
+  if (data.office && !(await (await db(c)).all("select 1 from offices where id = ?", data.office)).length) errors.office = "지워진 사무소예요. 다시 골라 주세요";
+  return { data, errors };
+}
+app.post("/listings", async (c) => {
+  const { data, errors } = await take(c); if (Object.keys(errors).length) return c.json({ errors }, 422);
+  const id = crypto.randomUUID(), now = Date.now();
+  await (await db(c)).run(["insert into listings (id, office_id, data, created_by, created_at, updated_at) values (?, ?, ?, ?, ?, ?)", id, data.office ?? "", JSON.stringify(data), c.get("user").id, now, now]);
+  return c.json({ id, data, updated_at: now }, 201);
+});
+app.put("/listings/:id", async (c) => {
+  const { data, errors } = await take(c); if (Object.keys(errors).length) return c.json({ errors }, 422);
+  const now = Date.now(), id = c.req.param("id");
+  if (!(await (await db(c)).run(["update listings set office_id = ?, data = ?, updated_at = ? where id = ?", data.office ?? "", JSON.stringify(data), now, id]))) return c.json({ error: "이미 지워진 매물입니다." }, 404);
+  return c.json({ id, data, updated_at: now });
+});
+app.delete("/listings/:id", async (c) => { await (await db(c)).run(["delete from listings where id = ?", c.req.param("id")]); return c.json({ ok: true }); });
