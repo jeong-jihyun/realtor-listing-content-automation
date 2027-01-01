@@ -28,7 +28,7 @@ export function ListingView({ item, office, reload }: { item: Listing; office?: 
         : <p className="note">필요한 항목을 모두 채웠어요. 광고 글 만들기는 4단계에서 열려요.</p>}
       <section className="card of"><div><h2>광고에 나오는 정보</h2><dl>{lines(d, office).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v || <span className="emp">아직 없음</span>}</dd></div>)}</dl></div></section></div>
       <div className="col"><section className="card of"><div><h2>우리만 보는 정보</h2><dl>{([["도로명 주소", d.road], ["호수", d.ho && `${d.ho.replace(/호$/, "")}호`], ["특징", d.point], ["확인", d.src && d.checked && `${d.src} · ${d.checked}`], ["메모", d.memo]] as [string, string][]).map(([k, v]) => <div key={k}><dt>{k}</dt><dd className="pre">{v || <span className="emp">없음</span>}</dd></div>)}</dl></div></section>
-        {ask ? <><p className="note bad">지우면 되돌릴 수 없어요. 지울까요?</p><div className="two"><button className="btn s t" onClick={() => setAsk(false)}>그대로 두기</button><button className="btn bad t" disabled={busy} onClick={remove}>지우기</button></div></> : <div className="two"><A to={`/listings/${item.id}/edit`} className="btn t">고치기</A><button className="btn s t" onClick={() => setAsk(true)}>지우기</button></div>}</div></div></>;
+        {ask ? <><p className="note bad">지우면 되돌릴 수 없어요. 지울까요?</p><div className="two" ref={(el) => el?.scrollIntoView({ block: "center" })}><button className="btn s t" onClick={() => setAsk(false)}>그대로 두기</button><button className="btn bad t" disabled={busy} onClick={remove}>지우기</button></div></> : <div className="two"><A to={`/listings/${item.id}/edit`} className="btn t">고치기</A><button className="btn s t" onClick={() => setAsk(true)}>지우기</button></div>}</div></div></>;
 }
 export function ListingForm({ item, offices, reload }: { item?: Listing; offices: Office[]; reload: () => Promise<void> }) {
   const id = item?.id ?? "new", first = (): Data => item?.data ?? (offices.length === 1 ? { office: offices[0].id } : {});
@@ -90,7 +90,7 @@ export function ListingForm({ item, offices, reload }: { item?: Listing; offices
           {F("point", "자랑할 점 (선택)", <textarea id="l-point" rows={3} maxLength={300} placeholder="예: 2025년에 욕실을 새로 고침, 망원역 걸어서 7분" value={v.point ?? ""} onChange={(e) => put({ point: e.target.value })} />, { hint: "확인된 사실만 적어 주세요. 광고 글을 쓸 때 사용해요." })}
           {F("src", "어떻게 확인했나요", <>{sel("src", SRCS, "골라 주세요")}<div className="zip"><input type="date" aria-label="확인한 날" max={today()} value={v.checked ?? ""} onChange={(e) => put({ checked: e.target.value })} /><button type="button" className="btn t s" onClick={() => put({ checked: today() })}>오늘</button></div></>)}
           {F("memo", "메모 (광고에는 나오지 않아요)", <textarea id="l-memo" rows={2} maxLength={300} value={v.memo ?? ""} onChange={(e) => put({ memo: e.target.value })} />, { hint: "집주인 이름이나 전화번호는 적지 마세요." })}</section>
-        {lack.length > 0 && <p className="note">아직 {lack.length}개가 비어 있어요: {lack.map((x) => x.label).join(", ")}</p>}</>}
+        {lack.length > 0 && <p className="note">아직 {lack.length}개를 더 확인해 주세요: {lack.map((x) => x.label).join(", ")}</p>}</>}
       {fail && <p className="note bad" role="alert">{fail}</p>}
       <button className="btn" disabled={busy}>{busy ? "저장하는 중" : lack.length ? "여기까지 저장하기" : "저장하기"}</button>
     </form>{find && <AddressSearch onClose={() => setFind(false)} onPick={(a) => { put({ zip: a.zip, jibun: a.jibun, road: a.road, ...(a.name ? { name: a.name } : {}) }); setFind(false); }} />}</>;
