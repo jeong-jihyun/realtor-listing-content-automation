@@ -7,7 +7,7 @@ import { LIMIT, MAX, cleanMeta, hasExif, isJpeg, type Photo } from "../shared/ph
 import { SourceError, ask, type Why } from "./brokers.ts";
 import type { Store } from "./store.ts";
 
-export type Env = { DB: Store; FILES?: (listing: string) => Store; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; ADMIN_EMAILS?: string; DATA_GO_KR_KEY?: string };
+export type Env = { DB: Store; FILES?: (listing: string) => Store; GOOGLE_CLIENT_ID?: string; GOOGLE_LOGIN_SECRET?: string; GOOGLE_CLIENT_SECRET?: string; ADMIN_EMAILS?: string; DATA_GO_KR_KEY?: string };
 type User = { id: string; name: string; email: string };
 type App = { Bindings: Env; Variables: { user: User } };
 type C = Context<App>;
@@ -44,9 +44,12 @@ const origin = (c: C) => new URL(c.req.url).origin;
 const secure = (c: C) => origin(c).startsWith("https:");
 const admins = (e: Env) => (e.ADMIN_EMAILS ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
 /** 빠진 설정의 이름만 알려 줍니다. 값은 내보내지 않습니다 */
-const missing = (e: Env) => [!e.GOOGLE_CLIENT_ID?.trim() && "GOOGLE_CLIENT_ID", !e.GOOGLE_CLIENT_SECRET?.trim() && "GOOGLE_CLIENT_SECRET", !admins(e).length && "ADMIN_EMAILS"].filter(Boolean) as string[];
+// 새 키는 GOOGLE_LOGIN_SECRET(비밀)에 둔다. Cloudflare는 일반 변수로 쓰던 이름을 비밀로 바꿔 만들 수 없어 이름이 다르다. 모양이 틀리면 옛 키를 쓴다
+const SHAPE = /^GOCSPX-[\w-]{28}$/, fresh = (e: Env) => SHAPE.test(e.GOOGLE_LOGIN_SECRET?.trim() ?? "");
+const secret = (e: Env) => ((fresh(e) ? e.GOOGLE_LOGIN_SECRET : e.GOOGLE_CLIENT_SECRET || e.GOOGLE_LOGIN_SECRET) ?? "").trim();
+const missing = (e: Env) => [!e.GOOGLE_CLIENT_ID?.trim() && "GOOGLE_CLIENT_ID", !secret(e) && "GOOGLE_LOGIN_SECRET", !admins(e).length && "ADMIN_EMAILS"].filter(Boolean) as string[];
 /** 구글 보안 비밀번호의 모양만 봅니다. 잘려서 붙었거나 다른 값을 넣었는지 알아보려는 것입니다 */
-const shaped = (e: Env) => /^GOCSPX-[\w-]{28}$/.test(e.GOOGLE_CLIENT_SECRET?.trim() ?? "");
+const shaped = (e: Env) => SHAPE.test(secret(e));
 const ready = (e: Env) => !missing(e).length;
 
 async function me(c: C): Promise<User | null> {
@@ -75,7 +78,7 @@ app.use("*", async (c, next) => {
 app.onError((e, c) => { console.error(e.message); return c.json({ error: "잠시 문제가 생겼습니다. 조금 뒤 다시 해 주세요." }, 500); });
 app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
 
-app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), missing: missing(c.env), secretShape: shaped(c.env), user: u && { name: u.name, email: u.email } }); });
+app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), missing: missing(c.env), secretShape: shaped(c.env), newSecret: fresh(c.env), user: u && { name: u.name, email: u.email } }); });
 
 app.get("/auth/google", async (c) => {
   if (!ready(c.env)) return c.redirect("/login?e=ready");
@@ -92,7 +95,7 @@ app.get("/auth/google/callback", async (c) => {
   if (!code) return c.redirect("/login?e=cancel");
   let p: { sub?: string; name?: string; email?: string; email_verified?: boolean };
   try {
-    const t = await fetch("https://oauth2.googleapis.com/token", { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", client_id: c.env.GOOGLE_CLIENT_ID!.trim(), client_secret: c.env.GOOGLE_CLIENT_SECRET!.trim(), redirect_uri: `${origin(c)}/api/auth/google/callback`, code }), signal: AbortSignal.timeout(10000) }).then((r) => r.json<{ access_token?: string; error?: string }>());
+    const t = await fetch("https://oauth2.googleapis.com/token", { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", client_id: c.env.GOOGLE_CLIENT_ID!.trim(), client_secret: secret(c.env), redirect_uri: `${origin(c)}/api/auth/google/callback`, code }), signal: AbortSignal.timeout(10000) }).then((r) => r.json<{ access_token?: string; error?: string }>());
     if (!t.access_token) throw new Error(`token ${t.error ?? ""}`);
     p = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: `Bearer ${t.access_token}` }, signal: AbortSignal.timeout(10000) }).then((r) => r.json());
     if (!p.sub) throw new Error("profile");

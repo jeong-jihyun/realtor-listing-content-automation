@@ -33,7 +33,7 @@ async function login() {
 }
 
 test("키가 없으면 로그인 준비 중으로 안내한다", async () => {
-  assert.deepEqual(await (await call("/me", { env: { DB: env.DB } })).json(), { ready: false, missing: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "ADMIN_EMAILS"], secretShape: false, user: null });
+  assert.deepEqual(await (await call("/me", { env: { DB: env.DB } })).json(), { ready: false, missing: ["GOOGLE_CLIENT_ID", "GOOGLE_LOGIN_SECRET", "ADMIN_EMAILS"], secretShape: false, newSecret: false, user: null });
   assert.equal((await call("/auth/google", { env: { DB: env.DB } })).headers.get("location"), "/login?e=ready");
 });
 test("로그인하지 않으면 사무소를 볼 수 없다", async () => assert.equal((await call("/offices")).status, 401));
@@ -164,4 +164,10 @@ test("가린 자리는 사진 안으로 맞추고 이상한 값은 버린다", (
 test("사진에 남은 찍은 곳·기기 정보를 떼어 낸다", () => {
   const body = [0xff, 0xdb, 0, 3, 9, 0xff, 0xda, 0, 2, 1, 2, 3], dirty = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 3, 5, 0xff, 0xe1, 0, 4, 8, 8, 0xff, 0xed, 0, 2, ...body]).buffer; assert.equal(hasExif(dirty), true);
   const c = strip(dirty); assert.equal(hasExif(c), false); assert.deepEqual([...new Uint8Array(c)], [0xff, 0xd8, 0xff, 0xe0, 0, 3, 5, ...body]);
+});
+test("새 로그인 키는 모양이 맞을 때만 쓰고, 옛 키를 지워도 된다", async () => {
+  const good = "GOCSPX-" + "a".repeat(28), get = async (x: object) => (await call("/me", { cookie: "", env: { ...env, ...x } })).json() as Promise<Record<string, unknown>>;
+  assert.equal((await get({ GOOGLE_LOGIN_SECRET: good })).newSecret, true);
+  assert.deepEqual(await get({ GOOGLE_LOGIN_SECRET: good, GOOGLE_CLIENT_SECRET: undefined }), { ready: true, missing: [], secretShape: true, newSecret: true, user: null });
+  const bad = await get({ GOOGLE_LOGIN_SECRET: "****abcd" }); assert.equal(bad.newSecret, false); assert.equal(bad.ready, true);
 });
