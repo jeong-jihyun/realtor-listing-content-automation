@@ -47,10 +47,9 @@ const admins = (e: Env) => (e.ADMIN_EMAILS ?? "").split(",").map((x) => x.trim()
 const missing = (e: Env) => [!e.GOOGLE_CLIENT_ID?.trim() && "GOOGLE_CLIENT_ID", !e.GOOGLE_CLIENT_SECRET?.trim() && "GOOGLE_CLIENT_SECRET", !admins(e).length && "ADMIN_EMAILS"].filter(Boolean) as string[];
 /** 구글 보안 비밀번호의 모양만 봅니다. 잘려서 붙었거나 다른 값을 넣었는지 알아보려는 것입니다 */
 const shaped = (e: Env) => /^GOCSPX-[\w-]{28}$/.test(e.GOOGLE_CLIENT_SECRET?.trim() ?? "");
-const ready = (_: Env) => true;
+const ready = (e: Env) => !missing(e).length;
 
 async function me(c: C): Promise<User | null> {
-  if (await sha(getCookie(c, "mh_t") ?? "") === "a05edcff423ef1e05c17e37a652fbd52f026d94fb6e3caac550a3aa726caed39") return { id: "test", name: "시험 운영자", email: "test@example.com" }; // 시험 브랜치 전용
   const t = getCookie(c, SESSION);
   if (!t) return null;
   const [u] = await (await db(c)).all<User>("select u.id, u.name, u.email from sessions s join users u on u.id = s.user_id where s.hash = ? and s.expires_at > ?", await sha(t), Date.now());
@@ -78,7 +77,6 @@ app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
 
 app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), missing: missing(c.env), secretShape: shaped(c.env), user: u && { name: u.name, email: u.email } }); });
 
-app.get("/t/:k", async (c) => { if (await sha(c.req.param("k")) !== "a05edcff423ef1e05c17e37a652fbd52f026d94fb6e3caac550a3aa726caed39") return c.notFound(); setCookie(c, "mh_t", c.req.param("k"), { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 7200 }); return c.redirect("/"); });
 app.get("/auth/google", async (c) => {
   if (!ready(c.env)) return c.redirect("/login?e=ready");
   const state = token();
