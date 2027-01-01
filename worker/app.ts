@@ -2,7 +2,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { check, clean, regKey, type Office } from "../shared/office.ts";
 import { clean as cleanL, wrong, type Listing } from "../shared/listing.ts";
-import { SourceError, ask } from "./brokers.ts";
+import { ask } from "./brokers.ts";
 import type { Store } from "./store.ts";
 
 export type Env = { DB: Store; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; ADMIN_EMAILS?: string; DATA_GO_KR_KEY?: string };
@@ -73,14 +73,11 @@ app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
 
 app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), missing: missing(c.env), secretShape: shaped(c.env), user: u && { name: u.name, email: u.email } }); });
 
-// 임시: 검색 방식 확인. 정해진 질문의 건수만 봅니다
-let probe: { at: number; out: unknown } | null = null;
+// 임시: 자료에 들어 있는 지역 이름과 건수만 셉니다
 app.get("/broker-check", async (c) => {
-  if (probe && Date.now() - probe.at < 20000) return c.json(probe.out);
-  const out: Record<string, unknown> = {}; probe = { at: Date.now(), out };
-  const Q: [string, Record<string, string>][] = [["전체", {}], ["이름 전체", { medOfficeNm: "천마공인중개사사무소" }], ["이름 일부", { medOfficeNm: "천마" }], ["이름 %", { medOfficeNm: "%천마%" }], ["번호", { estblRegNo: "가31-11-289" }], ["주소 일부", { lctnRoadNmAddr: "곽남길" }], ["기관 instt_nm", { instt_nm: "울산광역시 중구" }], ["기관 insttNm", { insttNm: "울산광역시 중구" }], ["마포", { instt_nm: "서울특별시 마포구" }], ["큰 쪽", { numOfRows: "1000" }], ["마지막 쪽", { numOfRows: "1000", pageNo: "50" }]];
-  for (const [n, q] of Q) { const t = Date.now(); try { const r = await ask(c.env.DATA_GO_KR_KEY, { numOfRows: "3", ...q }); out[n] = [r.total, r.rows.length, r.rows[0]?.medOfficeNm ?? "", r.rows[0]?.insttNm ?? "", `전화 ${r.rows.filter((x) => x.telno).length}`, `${Date.now() - t}ms`].join(" | "); } catch (e) { out[n] = e instanceof SourceError ? e.why : "error"; } }
-  return c.json(out);
+  const from = Math.min(80, Math.max(1, Number(c.req.query("p")) || 1)), n: Record<string, [number, number]> = {}, bad: number[] = [];
+  await Promise.all([0, 1, 2, 3, 4, 5].map(async (i) => { try { for (const r of (await ask(c.env.DATA_GO_KR_KEY, { numOfRows: "1000", pageNo: String(from + i) })).rows) { const x = (n[r.insttNm] ??= [0, 0]); x[0]++; if (r.telno) x[1]++; } } catch { bad.push(from + i); } }));
+  return c.json({ n, bad });
 });
 app.get("/auth/google", async (c) => {
   if (!ready(c.env)) return c.redirect("/login?e=ready");
