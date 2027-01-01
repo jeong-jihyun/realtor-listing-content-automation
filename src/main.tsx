@@ -24,6 +24,8 @@ const Home = ({ n, m }: { n: number; m: number }) => <>
   <section className="sec"><div className="hd"><h2>이렇게 만들어져요</h2></div><div className="ways">{[["nowon-a", "매물 등록", "종류에 맞는 항목만 입력"], ["sangam-a", "사진 검수", "얼굴과 호수를 가리기"], ["seongsu-a", "글과 숏폼", "확인된 정보로만 작성"], ["eunpyeong-a", "중개사 승인", "링크로 확인하고 승인"]].map(([p, t, s]) => <div key={p}><div className="pc"><Photo id={p} /></div><b>{t}</b><p className="m">{s}</p></div>)}</div><p className="m" style={{ marginTop: 16 }}>사진은 3D로 그린 견본입니다.</p></section></>;
 const Soon = ({ title, photo, step, text }: { title: string; photo: string; step: string; text: string }) => <><Top title={title} /><div className="soon"><div className="pc"><Photo id={photo} /></div><div className="col"><h2>{step}에서 열려요</h2><p>{text}</p><A to="/settings" className="btn s">중개사무소 관리하기</A></div></div></>;
 
+const WANT = "mh_want";
+const want = { set: (p: string) => { try { sessionStorage.setItem(WANT, p); } catch { /* 못 쓰면 홈으로 갑니다 */ } }, take: () => { try { const p = sessionStorage.getItem(WANT); sessionStorage.removeItem(WANT); return p; } catch { return null; } } };
 function App() {
   const path = usePath(), [me, setMe] = useState<Me | null>(null), [offices, setOffices] = useState<Office[] | null>(null), [items, setItems] = useState<Listing[]>([]), [fail, setFail] = useState("");
   const reload = useCallback(async () => { const [o, l] = await Promise.all([api<Office[]>("/offices"), api<Listing[]>("/listings")]); setOffices(o); setItems(l); }, []);
@@ -32,12 +34,15 @@ function App() {
     try { const m = await api<Me>("/me"); if (m.user) await reload(); setMe(m); } catch (e) { setFail((e as ApiError).message); }
   }, [reload]);
   useEffect(() => { start(); }, [start]);
-  useEffect(() => { if (!me) return; if (!me.user && path !== "/login") go("/login", true); if (me.user && path === "/login") go("/", true); }, [me, path]);
+  useEffect(() => { if (!me) return; 
+    // 링크로 들어왔다가 로그인하면 홈이 아니라 보려던 화면으로 보냅니다
+    if (!me.user && path !== "/login") { if (path !== "/") want.set(path); go("/login", true); }
+    if (me.user) { const to = want.take(); if (to && (path === "/login" || path === "/")) go(to, true); else if (path === "/login") go("/", true); } }, [me, path]);
   if (fail) return <main><Top title="열지 못했어요" /><div className="col" style={{ maxWidth: 420 }}><p>{fail}</p><button className="btn" onClick={start}>다시 열기</button></div></main>;
   if (!me) return <main aria-busy="true" />;
   if (!me.user) return <Login ready={me.ready} />;
   const list = offices ?? [], id = /^\/settings\/offices\/([\w-]+)$/.exec(path)?.[1], one = list.find((o) => o.id === id), lid = /^\/listings\/([\w-]+)(\/edit)?$/.exec(path), item = items.find((x) => x.id === lid?.[1]), act = path === "/" ? "/" : `/${path.split("/")[1]}`;
-  async function out() { try { await api("/auth/logout", "POST", {}); Forget(); setOffices(null); setItems([]); setMe({ ...me!, user: null }); } catch (e) { toast((e as Error).message); } }
+  async function out() { try { await api("/auth/logout", "POST", {}); Forget(); go("/", true); setOffices(null); setItems([]); setMe({ ...me!, user: null }); } catch (e) { toast((e as Error).message); } }
   return <>
     <header><Logo /><nav aria-label="주요 메뉴">{NAV.map(([to, t, n]) => <A key={to} to={to} aria-current={to === act ? "page" : undefined}><Icon n={n} /><span>{t}</span></A>)}</nav></header>
     <main>{path === "/" ? <Home n={list.length} m={items.length} />
