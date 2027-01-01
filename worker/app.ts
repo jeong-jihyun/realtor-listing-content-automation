@@ -78,7 +78,7 @@ app.use("*", async (c, next) => {
 app.onError((e, c) => { console.error(e.message); return c.json({ error: "잠시 문제가 생겼습니다. 조금 뒤 다시 해 주세요." }, 500); });
 app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
 
-app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), missing: missing(c.env), secretShape: shaped(c.env), newSecret: fresh(c.env), user: u && { name: u.name, email: u.email } }); });
+app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), missing: missing(c.env), secretShape: shaped(c.env), newSecret: fresh(c.env), which: ["Kmqo", "uSH1"].findIndex((x) => secret(c.env).endsWith(x)) + 1, user: u && { name: u.name, email: u.email } }); });
 
 app.get("/auth/google", async (c) => {
   if (!ready(c.env)) return c.redirect("/login?e=ready");
