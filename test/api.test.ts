@@ -29,7 +29,7 @@ async function login() {
 }
 
 test("키가 없으면 로그인 준비 중으로 안내한다", async () => {
-  assert.deepEqual(await (await call("/me", { env: { DB: env.DB } })).json(), { ready: false, missing: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "ADMIN_EMAILS"], user: null });
+  assert.deepEqual(await (await call("/me", { env: { DB: env.DB } })).json(), { ready: false, missing: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "ADMIN_EMAILS"], secretShape: false, user: null });
   assert.equal((await call("/auth/google", { env: { DB: env.DB } })).headers.get("location"), "/login?e=ready");
 });
 test("로그인하지 않으면 사무소를 볼 수 없다", async () => assert.equal((await call("/offices")).status, 401));
@@ -38,6 +38,12 @@ test("운영자 목록에 없거나 확인되지 않은 이메일은 거절한�
   who = { ...who, email: "other@test.kr" }; assert.equal((await login()).headers.get("location"), "/login?e=who");
   who = { ...who, email: "boss@test.kr", email_verified: false }; assert.equal((await login()).headers.get("location"), "/login?e=who");
   who = { ...who, email_verified: true };
+});
+test("보안 비밀번호가 틀리면 따로 알려 준다", async () => {
+  const was = globalThis.fetch; globalThis.fetch = (async () => Response.json({ error: "invalid_client" }, { status: 401 })) as any;
+  assert.equal((await login()).headers.get("location"), "/login?e=secret");
+  globalThis.fetch = (async () => Response.json({ error: "invalid_grant" }, { status: 400 })) as any;
+  assert.equal((await login()).headers.get("location"), "/login?e=fail"); globalThis.fetch = was;
 });
 test("운영자는 로그인된다", async () => {
   const r = await login(), s = r.headers.get("set-cookie")!; assert.equal(r.headers.get("location"), "/");

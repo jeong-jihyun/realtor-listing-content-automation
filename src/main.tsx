@@ -8,7 +8,7 @@ import { OfficeForm, Offices } from "./offices";
 import { A, Icon, Logo, Photo, Toast, Top, go, toast, usePath } from "./ui";
 
 const NAV = [["/", "홈", "home"], ["/listings", "매물", "list"], ["/make", "제작", "make"], ["/approvals", "승인", "ok"], ["/settings", "설정", "set"]] as const;
-const WHY: Record<string, string> = { ready: "구글 로그인을 연결하는 중입니다. 연결이 끝나면 여기서 로그인할 수 있어요.", again: "로그인 시간이 지났어요. 다시 눌러 주세요.", cancel: "로그인을 취소했어요.", fail: "구글과 연결하지 못했어요. 잠시 뒤 다시 해 주세요.", who: "운영자로 등록된 구글 계정이 아니에요. 다른 계정으로 로그인해 주세요." };
+const WHY: Record<string, string> = { ready: "구글 로그인을 연결하는 중입니다. 연결이 끝나면 여기서 로그인할 수 있어요.", again: "로그인 시간이 지났어요. 다시 눌러 주세요.", cancel: "로그인을 취소했어요.", fail: "구글과 연결하지 못했어요. 잠시 뒤 다시 해 주세요.", secret: "앱에 넣은 구글 보안 비밀번호가 맞지 않아요. Cloudflare에서 값을 다시 넣어 주세요.", who: "운영자로 등록된 구글 계정이 아니에요. 다른 계정으로 로그인해 주세요." };
 
 function Login({ ready }: { ready: boolean }) {
   const e = ready ? new URLSearchParams(location.search).get("e") ?? "" : "ready";

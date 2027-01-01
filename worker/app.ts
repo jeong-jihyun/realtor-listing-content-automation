@@ -37,6 +37,8 @@ const secure = (c: C) => origin(c).startsWith("https:");
 const admins = (e: Env) => (e.ADMIN_EMAILS ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
 /** 빠진 설정의 이름만 알려 줍니다. 값은 내보내지 않습니다 */
 const missing = (e: Env) => [!e.GOOGLE_CLIENT_ID?.trim() && "GOOGLE_CLIENT_ID", !e.GOOGLE_CLIENT_SECRET?.trim() && "GOOGLE_CLIENT_SECRET", !admins(e).length && "ADMIN_EMAILS"].filter(Boolean) as string[];
+/** 구글 보안 비밀번호의 모양만 봅니다. 잘려서 붙었거나 다른 값을 넣었는지 알아보려는 것입니다 */
+const shaped = (e: Env) => /^GOCSPX-[\w-]{28}$/.test(e.GOOGLE_CLIENT_SECRET?.trim() ?? "");
 const ready = (e: Env) => !missing(e).length;
 
 async function me(c: C): Promise<User | null> {
@@ -65,7 +67,7 @@ app.use("*", async (c, next) => {
 app.onError((e, c) => { console.error(e.message); return c.json({ error: "잠시 문제가 생겼습니다. 조금 뒤 다시 해 주세요." }, 500); });
 app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
 
-app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), missing: missing(c.env), user: u && { name: u.name, email: u.email } }); });
+app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), missing: missing(c.env), secretShape: shaped(c.env), user: u && { name: u.name, email: u.email } }); });
 
 app.get("/auth/google", async (c) => {
   if (!ready(c.env)) return c.redirect("/login?e=ready");
@@ -86,7 +88,7 @@ app.get("/auth/google/callback", async (c) => {
     if (!t.access_token) throw new Error(`token ${t.error ?? ""}`);
     p = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: `Bearer ${t.access_token}` }, signal: AbortSignal.timeout(10000) }).then((r) => r.json());
     if (!p.sub) throw new Error("profile");
-  } catch (e) { console.error(`[auth] ${(e as Error).message}`); return c.redirect("/login?e=fail"); }
+  } catch (e) { console.error(`[auth] ${(e as Error).message}`); return c.redirect((e as Error).message === "token invalid_client" ? "/login?e=secret" : "/login?e=fail"); }
   const email = p.email_verified === true ? String(p.email).toLowerCase() : "";
   if (!admins(c.env).includes(email)) return c.redirect("/login?e=who");
   const d = await db(c), now = Date.now(), t = token();
