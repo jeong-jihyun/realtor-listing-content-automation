@@ -35,7 +35,9 @@ const sha = async (s: string) => [...new Uint8Array(await crypto.subtle.digest("
 const origin = (c: C) => new URL(c.req.url).origin;
 const secure = (c: C) => origin(c).startsWith("https:");
 const admins = (e: Env) => (e.ADMIN_EMAILS ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
-const ready = (e: Env) => !!(e.GOOGLE_CLIENT_ID?.trim() && e.GOOGLE_CLIENT_SECRET?.trim() && admins(e).length);
+/** 빠진 설정의 이름만 알려 줍니다. 값은 내보내지 않습니다 */
+const missing = (e: Env) => [!e.GOOGLE_CLIENT_ID?.trim() && "GOOGLE_CLIENT_ID", !e.GOOGLE_CLIENT_SECRET?.trim() && "GOOGLE_CLIENT_SECRET", !admins(e).length && "ADMIN_EMAILS"].filter(Boolean) as string[];
+const ready = (e: Env) => !missing(e).length;
 
 async function me(c: C): Promise<User | null> {
   const t = getCookie(c, SESSION);
@@ -63,7 +65,7 @@ app.use("*", async (c, next) => {
 app.onError((e, c) => { console.error(e.message); return c.json({ error: "잠시 문제가 생겼습니다. 조금 뒤 다시 해 주세요." }, 500); });
 app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
 
-app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), user: u && { name: u.name, email: u.email } }); });
+app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), missing: missing(c.env), user: u && { name: u.name, email: u.email } }); });
 
 app.get("/auth/google", async (c) => {
   if (!ready(c.env)) return c.redirect("/login?e=ready");

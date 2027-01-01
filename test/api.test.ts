@@ -29,7 +29,7 @@ async function login() {
 }
 
 test("키가 없으면 로그인 준비 중으로 안내한다", async () => {
-  assert.deepEqual(await (await call("/me", { env: { DB: env.DB } })).json(), { ready: false, user: null });
+  assert.deepEqual(await (await call("/me", { env: { DB: env.DB } })).json(), { ready: false, missing: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "ADMIN_EMAILS"], user: null });
   assert.equal((await call("/auth/google", { env: { DB: env.DB } })).headers.get("location"), "/login?e=ready");
 });
 test("로그인하지 않으면 사무소를 볼 수 없다", async () => assert.equal((await call("/offices")).status, 401));

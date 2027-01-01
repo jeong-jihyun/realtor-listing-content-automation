@@ -10,5 +10,7 @@
   "durable_objects": { "bindings": [{ "name": "DATA", "class_name": "Data" }] },
   "exports": { "Data": { "type": "durable-object", "storage": "sqlite" } },
   // 로그인 값 세 개(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ADMIN_EMAILS)는 Cloudflare 화면의 런타임 변수 및 시크릿에 Secret으로 넣습니다. 여기에 같은 이름으로 적으면 그 값이 덮어써집니다
+  // Cloudflare 화면에서 넣은 값을 배포할 때 지우지 않습니다. 빼면 텍스트로 넣은 값이 사라져 로그인이 끊깁니다
+  "keep_vars": true,
   "observability": { "enabled": true }
 }
