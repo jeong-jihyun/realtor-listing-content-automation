@@ -14,7 +14,8 @@ export function Photos({ listing, list, reload }: { listing: string; list: Photo
     if (blind) no.push("이 기기에서는 얼굴을 자동으로 찾지 못했어요. 사진마다 직접 확인해 주세요.");
     await reload().catch(() => {}); setBad(no); setNow(""); if (n) toast(`${n}장을 올렸어요. 한 장씩 확인해 주세요.`);
   }
-  return <section className="card col"><div className="hd" style={{ margin: 0 }}><h2>사진 {list.length}장</h2>{room > 0 && <button type="button" className="btn t" disabled={!!now} onClick={() => input.current?.click()}>사진 올리기</button>}</div>
+  const sample = async () => { const d = new DataTransfer(); for (const n of ["mangwon-a", "nowon-a", "seongsu-a", "sangam-a", "eunpyeong-a"]) d.items.add(new File([await (await fetch(`/photo/${n}.jpg`)).blob()], `${n}.jpg`)); add({ target: { files: d.files, value: "" } } as never); };
+  return <section className="card col"><button type="button" onClick={sample}>시험 사진 5장</button><div className="hd" style={{ margin: 0 }}><h2>사진 {list.length}장</h2>{room > 0 && <button type="button" className="btn t" disabled={!!now} onClick={() => input.current?.click()}>사진 올리기</button>}</div>
     <input ref={input} type="file" accept="image/*" multiple hidden onChange={add} aria-label="사진 고르기" />
     {now && <p className="note" role="status">{now} 이 화면을 닫지 마세요.</p>}
     {bad.length > 0 && <div className="note bad" role="alert">{bad.map((x) => <p key={x}>{x}</p>)}</div>}
