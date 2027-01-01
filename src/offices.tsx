@@ -50,5 +50,5 @@ export function OfficeForm({ office, reload }: { office?: Office; reload: () => 
       <div className="f"><label htmlFor="o-memo">메모 (광고에는 나오지 않아요)</label><textarea id="o-memo" rows={3} maxLength={MEMO_MAX} value={v.memo} onChange={(e) => put({ memo: e.target.value })} /></div>
       {fail && <p className="note bad" role="alert">{fail}</p>}
       <button className="btn" disabled={busy}>{busy ? "저장하는 중" : "저장하기"}</button>
-    </form>{find && <AddressSearch onClose={() => setFind(false)} onPick={(a) => { put(a); setFind(false); setTimeout(() => document.getElementById("o-addr2")?.focus(), 0); }} />}</>;
+    </form>{find && <AddressSearch onClose={() => setFind(false)} onPick={({ zip, addr }) => { put({ zip, addr }); setFind(false); setTimeout(() => document.getElementById("o-addr2")?.focus(), 0); }} />}</>;
 }

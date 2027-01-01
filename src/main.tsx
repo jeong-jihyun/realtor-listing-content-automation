@@ -4,6 +4,8 @@ import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./global.css";
 import type { Office } from "../shared/office.ts";
 import { ApiError, api, type Me } from "./api";
+import type { Listing } from "../shared/listing.ts";
+import { Forget, ListingForm, ListingView, Listings } from "./listings";
 import { OfficeForm, Offices } from "./offices";
 import { A, Icon, Logo, Photo, Toast, Top, go, toast, usePath } from "./ui";
 
@@ -17,14 +19,14 @@ function Login({ ready }: { ready: boolean }) {
     {ready ? <a className="btn" href="/api/auth/google"><svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" d="M45 24.500c0-1.600-.1-2.700-.4-4H24v7.500h12c-.2 1.900-1.500 4.700-4.400 6.600l6.800 5.200c4.100-3.800 6.600-9.300 6.600-15.300" /><path fill="#34A853" d="M24 46c5.900 0 10.900-2 14.500-5.300l-6.900-5.300c-1.800 1.300-4.300 2.200-7.600 2.200-5.800 0-10.700-3.800-12.500-9.100l-7.100 5.400C8 41.100 15.400 46 24 46" /><path fill="#FBBC05" d="M11.500 28.500a13.600 13.600 0 0 1 0-8.800l-7.200-5.500a22 22 0 0 0 0 19.800z" /><path fill="#EA4335" d="M24 10.600c4.100 0 6.900 1.800 8.500 3.300l6.200-6C34.900 4.300 29.900 2 24 2 15.400 2 8 6.900 4.400 14.200l7.100 5.500c1.800-5.300 6.700-9.100 12.500-9.100" /></svg>구글로 로그인</a> : <button className="btn" disabled>구글 로그인 준비 중</button>}
     <p className="m">운영자만 로그인할 수 있습니다. 중개사는 로그인 없이 승인 링크로 확인합니다.</p></div></div>;
 }
-const Home = ({ n }: { n: number }) => <>
-  <div className="hero"><Photo id="mangwon-a" /><div><div><h1>{n ? <>사무소 {n}곳이<br />준비됐어요</> : <>중개사무소부터<br />등록해 주세요</>}</h1><p>{n ? "다음은 매물 등록이에요. 2단계에서 열립니다." : "광고에 꼭 들어가는 정보라 가장 먼저 필요해요."}</p></div><A to={n ? "/settings" : "/settings/offices/new"} className="btn">{n ? "사무소 관리하기" : "사무소 등록하기"}</A></div></div>
+const Home = ({ n, m }: { n: number; m: number }) => <>
+  <div className="hero"><Photo id="mangwon-a" /><div><div><h1>{!n ? <>중개사무소부터<br />등록해 주세요</> : m ? <>매물 {m}건을<br />관리하고 있어요</> : <>첫 매물을<br />등록해 주세요</>}</h1><p>{!n ? "광고에 꼭 들어가는 정보라 가장 먼저 필요해요." : "종류에 맞는 항목만 물어보고 빠진 항목을 알려 드려요."}</p></div><A to={n ? "/listings/new" : "/settings/offices/new"} className="btn">{n ? "매물 등록하기" : "사무소 등록하기"}</A></div></div>
   <section className="sec"><div className="hd"><h2>이렇게 만들어져요</h2></div><div className="ways">{[["nowon-a", "매물 등록", "종류에 맞는 항목만 입력"], ["sangam-a", "사진 검수", "얼굴과 호수를 가리기"], ["seongsu-a", "글과 숏폼", "확인된 정보로만 작성"], ["eunpyeong-a", "중개사 승인", "링크로 확인하고 승인"]].map(([p, t, s]) => <div key={p}><div className="pc"><Photo id={p} /></div><b>{t}</b><p className="m">{s}</p></div>)}</div><p className="m" style={{ marginTop: 16 }}>사진은 3D로 그린 견본입니다.</p></section></>;
 const Soon = ({ title, photo, step, text }: { title: string; photo: string; step: string; text: string }) => <><Top title={title} /><div className="soon"><div className="pc"><Photo id={photo} /></div><div className="col"><h2>{step}에서 열려요</h2><p>{text}</p><A to="/settings" className="btn s">중개사무소 관리하기</A></div></div></>;
 
 function App() {
-  const path = usePath(), [me, setMe] = useState<Me | null>(null), [offices, setOffices] = useState<Office[] | null>(null), [fail, setFail] = useState("");
-  const reload = useCallback(async () => setOffices(await api<Office[]>("/offices")), []);
+  const path = usePath(), [me, setMe] = useState<Me | null>(null), [offices, setOffices] = useState<Office[] | null>(null), [items, setItems] = useState<Listing[]>([]), [fail, setFail] = useState("");
+  const reload = useCallback(async () => { const [o, l] = await Promise.all([api<Office[]>("/offices"), api<Listing[]>("/listings")]); setOffices(o); setItems(l); }, []);
   const start = useCallback(async () => {
     setFail("");
     try { const m = await api<Me>("/me"); if (m.user) await reload(); setMe(m); } catch (e) { setFail((e as ApiError).message); }
@@ -34,12 +36,15 @@ function App() {
   if (fail) return <main><Top title="열지 못했어요" /><div className="col" style={{ maxWidth: 420 }}><p>{fail}</p><button className="btn" onClick={start}>다시 열기</button></div></main>;
   if (!me) return <main aria-busy="true" />;
   if (!me.user) return <Login ready={me.ready} />;
-  const list = offices ?? [], id = /^\/settings\/offices\/([\w-]+)$/.exec(path)?.[1], one = list.find((o) => o.id === id), act = path === "/" ? "/" : `/${path.split("/")[1]}`;
-  async function out() { try { await api("/auth/logout", "POST", {}); setOffices(null); setMe({ ...me!, user: null }); } catch (e) { toast((e as Error).message); } }
+  const list = offices ?? [], id = /^\/settings\/offices\/([\w-]+)$/.exec(path)?.[1], one = list.find((o) => o.id === id), lid = /^\/listings\/([\w-]+)(\/edit)?$/.exec(path), item = items.find((x) => x.id === lid?.[1]), act = path === "/" ? "/" : `/${path.split("/")[1]}`;
+  async function out() { try { await api("/auth/logout", "POST", {}); Forget(); setOffices(null); setItems([]); setMe({ ...me!, user: null }); } catch (e) { toast((e as Error).message); } }
   return <>
     <header><Logo /><nav aria-label="주요 메뉴">{NAV.map(([to, t, n]) => <A key={to} to={to} aria-current={to === act ? "page" : undefined}><Icon n={n} /><span>{t}</span></A>)}</nav></header>
-    <main>{path === "/" ? <Home n={list.length} />
-      : path === "/listings" ? <Soon title="매물" photo="nowon-a" step="2단계" text="아파트·빌라·상가·토지처럼 종류에 맞는 필수 항목만 물어보고, 빠진 항목은 따로 알려 드립니다." />
+    <main>{path === "/" ? <Home n={list.length} m={items.length} />
+      : path === "/listings" ? <Listings list={items} offices={list} />
+      : lid?.[1] === "new" ? <ListingForm key="new" offices={list} reload={reload} />
+      : item && lid?.[2] ? <ListingForm key={item.id} item={item} offices={list} reload={reload} />
+      : item ? <ListingView item={item} office={list.find((o) => o.id === item.data.office)} reload={reload} />
       : path === "/make" ? <Soon title="콘텐츠 제작" photo="seongsu-a" step="4단계" text="확인된 매물 정보와 사진으로 블로그 글과 숏폼 대본을 만듭니다." />
       : path === "/approvals" ? <Soon title="승인" photo="eunpyeong-a" step="5단계" text="중개사에게 링크를 보내 승인이나 수정 요청을 받습니다." />
       : id === "new" ? <OfficeForm key="new" reload={reload} />

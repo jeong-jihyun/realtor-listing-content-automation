@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { app } from "../worker/app.ts";
 import type { Store } from "../worker/store.ts";
 import { check, clean, fullAddr } from "../shared/office.ts";
+import { clean as cleanL, lacks, lines, won } from "../shared/listing.ts";
 import { caret, tel } from "../shared/tel.ts";
 
 const O = "https://app.test", good = { name: "망원하늘 공인중개사사무소", rep: "김하늘", reg: "11440-2024-00001", tel: "02-555-0142", addr: "서울 마포구 망원동 1-1" };
@@ -85,4 +86,32 @@ test("우편번호와 상세 주소를 저장하고, 전에 만든 표에도 칸
   const r = await (await call("/offices", { method: "POST", cookie: ck, env: e2, body: { ...good, tel: "025550142", zip: "04001", addr2: "1층" } })).json() as any;
   assert.deepEqual([r.tel, r.zip, r.addr2], ["02-555-0142", "04001", "1층"]); assert.equal(fullAddr(r), "(04001) 서울 마포구 망원동 1-1, 1층");
   assert.equal(clean({ ...good, zip: "12" }).zip, "");
+});
+
+const apt = { kind: "apt", deal: "month", jibun: "서울 마포구 망원동 1-1", dong: "101", ho: "1203", floor: "12", price: "5000", rent: "80", area: "59.94", ledger: "ok", total: "15", approved: "2010-05-20", rooms: "3", baths: "2", move: "now", parkBy: "home", park: "1.2", dir: "남", dirBase: "거실", fee: "flat", feeWon: "12", inc: "1,3", a1: "10", a3: "2", src: "의뢰인에게 확인", checked: "2026-12-30", office: "o" };
+const L = (x: object = {}) => cleanL({ ...apt, ...x }), need = (x: object) => lacks(L(x)).map((l) => l.k), line = (x: object, k: string) => Object.fromEntries(lines(L(x)))[k];
+test("매물 종류마다 필요한 항목만 묻는다", () => {
+  assert.deepEqual(need({}), []); assert.deepEqual(need({ rent: "" }), ["rent"]); assert.deepEqual(need({ ledger: "" }), ["ledger"]); assert.deepEqual(need({ jibun: "서울 마포구 망원동" }), ["jibun"]);
+  assert.deepEqual(need({ kind: "shop", rooms: "", fee: "" }), []); assert.deepEqual(need({ kind: "house", floor: "" }), []); assert.deepEqual(need({ kind: "house", jibun: "서울 마포구 망원동", hideLot: "1" }), []);
+  assert.deepEqual(lacks(cleanL({ kind: "land", deal: "sale" })).map((l) => l.k), ["office", "jibun", "price", "area", "jimok", "src"]);
+  assert.deepEqual(need({ hideFloor: "1", floor: "" }), ["band"]);
+});
+test("정액 관리비가 월 10만 원 이상이면 비목별 금액과 합계를 본다", () => {
+  assert.deepEqual(need({ a3: "" }), ["inc"]); assert.deepEqual(need({ a3: "3" }), ["inc"]); assert.deepEqual(need({ inc: "", feeUnknown: "1" }), []); assert.deepEqual(need({ feeWon: "9.9", inc: "" }), []); assert.deepEqual(need({ fee: "avg", feeWon: "20", inc: "" }), []);
+});
+test("광고에 나갈 소재지는 종류와 의뢰인 뜻을 따르고 호수는 빠진다", () => {
+  assert.equal(line({}, "소재지"), "서울 마포구 망원동 1-1 101동 12층"); assert.equal(line({ hideFloor: "1", band: "고" }, "소재지"), "서울 마포구 망원동 1-1 101동 고층");
+  assert.equal(line({ kind: "house", hideLot: "1" }, "소재지"), "서울 마포구 망원동"); assert.equal(line({ kind: "shop", floor: "지하 1층" }, "소재지"), "서울 마포구 망원동 지하 1층"); assert.equal(line({ kind: "land", jibun: "경기 양평군 서종면 문호리 산 12" }, "소재지"), "경기 양평군 서종면 문호리");
+  assert.equal(line({ kind: "land", jibun: "경기 군포시 산본동 1-1" }, "소재지"), "경기 군포시 산본동");
+  assert.ok(!JSON.stringify(lines(L())).includes("1203")); assert.equal(line({ ledger: "bad" }, "매물 종류"), "공동주택(아파트) · 위반건축물");
+  assert.equal(line({}, "가격"), "보증금 5,000만 원 / 월세 80만 원"); assert.equal(won("35000"), "3억 5,000만 원"); assert.equal(won("12.5"), "12.5만 원"); assert.equal(line({}, "관리비"), "월 12만 원 · 일반(공용)관리비 10만 원, 수도료 2만 원");
+});
+test("매물을 저장하고 고치고 지우며, 매물이 있는 사무소는 못 지운다", async () => {
+  assert.equal((await call("/listings", { cookie: "" })).status, 401); cookie = /mh_s=[^;]+/.exec((await login()).headers.get("set-cookie")!)![0];
+  const o = await (await call("/offices", { method: "POST", body: good })).json() as any;
+  assert.equal((await call("/listings", { method: "POST", body: {} })).status, 422); assert.equal((await call("/listings", { method: "POST", body: { ...apt, office: "없는곳" } })).status, 422); assert.equal((await call("/listings", { method: "POST", body: { ...apt, office: o.id, floor: "20" } })).status, 422);
+  const r = await call("/listings", { method: "POST", body: { kind: "apt", deal: "sale", office: o.id, hack: "x" } }); assert.equal(r.status, 201); const l = await r.json() as any; assert.equal(l.data.hack, undefined);
+  assert.equal((await call(`/offices/${o.id}`, { method: "DELETE" })).status, 409); assert.equal((await (await call("/offices")).json() as any).length, 1);
+  assert.equal((await call(`/listings/${l.id}`, { method: "PUT", body: { ...apt, office: o.id } })).status, 200); assert.equal((await (await call("/listings")).json() as any)[0].data.rent, "80");
+  await call(`/listings/${l.id}`, { method: "DELETE" }); assert.equal((await call(`/listings/${l.id}`, { method: "PUT", body: { ...apt, office: o.id } })).status, 404); assert.equal((await call(`/offices/${o.id}`, { method: "DELETE" })).status, 200);
 });
