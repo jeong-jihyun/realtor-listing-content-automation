@@ -10,7 +10,7 @@ export function Photos({ listing, list, reload }: { listing: string; list: Photo
   async function add(e: ChangeEvent<HTMLInputElement>) {
     const all = [...(e.target.files ?? [])], files = all.slice(0, room), no: string[] = []; e.target.value = ""; if (!files.length) return;
     let n = 0, blind = false; if (all.length > room) no.push(`${MAX}장까지라 ${all.length - room}장은 빼고 올렸어요.`);
-    for (const [i, f] of files.entries()) { setNow(`${files.length}장 가운데 ${i + 1}번째를 올리는 중이에요. 얼굴도 함께 찾고 있어요.`); try { if (!(await upload(listing, f)).looked) blind = true; n++; } catch (x) { no.push(`${f.name}: ${(x as Error).message}`); } }
+    for (const [i, f] of files.entries()) { setNow(`${files.length}장 가운데 ${i + 1}번째를 올리는 중이에요. 얼굴도 함께 찾고 있어요.`); try { if (!(await upload(listing, f)).looked) blind = true; n++; await reload().catch(() => {}); } catch (x) { no.push(`${f.name}: ${(x as Error).message}`); } }
     if (blind) no.push("이 기기에서는 얼굴을 자동으로 찾지 못했어요. 사진마다 직접 확인해 주세요.");
     await reload().catch(() => {}); setBad(no); setNow(""); if (n) toast(`${n}장을 올렸어요. 한 장씩 확인해 주세요.`);
   }
