@@ -42,7 +42,7 @@ export function BrokerSearch({ have, onPick, onClose }: { have: Office[]; onPick
       {fail && <p className="er" role="alert" style={{ color: "var(--bad)" }}>{fail} {!all && <button type="button" style={{ color: "var(--act)", fontWeight: 600, minHeight: 44 }} onClick={load}>다시 불러오기</button>}</p>}
       {busy && <p className="m">{busy}</p>}
       {list && !busy && !hits.length && <p className="m">{all ? "같은 이름이 없어요. 간판이나 등록증에 적힌 이름 그대로 적어 보세요." : "찾는 사무소가 없어요. 이름을 짧게 줄여 보거나, 닫고 직접 적어 주세요."}</p>}
-      {hits.slice(0, SHOW).map((b, i) => { const dup = mine.has(regKey(b.reg)); return <button type="button" className="row" key={`${b.reg}${i}`} disabled={dup} onClick={() => onPick(b)}><span><b>{b.name}</b>{dup ? <i>이미 등록함</i> : !b.tel && <i>전화번호 없음</i>}</span><span className="m">{b.rep} · {b.reg}</span><span className="m">{[b.addr, b.addr2].filter(Boolean).join(", ")}</span></button>; })}
+      {hits.slice(0, SHOW).map((b, i) => { const dup = mine.has(regKey(b.reg)); return <button type="button" className="row" key={`${b.reg}${i}`} disabled={dup} onClick={() => onPick(b)}><span><b>{b.name}</b>{dup ? <i>이미 등록함</i> : (!b.rep || !b.tel) && <i>{[!b.rep && "대표", !b.tel && "전화번호"].filter(Boolean).join("·")} 없음</i>}</span><span className="m">{[b.rep, b.reg].filter(Boolean).join(" · ")}</span><span className="m">{[b.addr, b.addr2].filter(Boolean).join(", ")}</span></button>; })}
       {hits.length > SHOW && <p className="m">{hits.length.toLocaleString("ko-KR")}곳 가운데 {SHOW}곳만 보여 드려요. 이름을 더 적어 좁혀 보세요.</p>}
     </div></div></dialog>;
 }

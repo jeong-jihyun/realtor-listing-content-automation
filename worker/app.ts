@@ -74,12 +74,6 @@ app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
 
 app.get("/me", async (c) => { const u = ready(c.env) ? await me(c) : null; return c.json({ ready: ready(c.env), missing: missing(c.env), secretShape: shaped(c.env), user: u && { name: u.name, email: u.email } }); });
 
-// 임시: 진짜 자료가 사무소 칸에 맞는지 건수로 봅니다
-app.get("/broker-check", async (c) => {
-  const t = Date.now(), area = c.req.query("a") ?? "", p = c.req.query("p") ?? "1"; if (!isArea(area)) return c.json({ error: "지역" }, 400);
-  const r = await ask(c.env.DATA_GO_KR_KEY, { instt_nm: area, numOfRows: String(PAGE), pageNo: p }), l = r.rows.map(toBroker), ms = Date.now() - t, e = l.map((b) => [b, check(clean({ ...b }))] as const), n = (k: string) => e.filter(([, x]) => k in x);
-  return c.json({ total: r.total, got: l.length, ms, notel: l.filter((b) => !b.tel).length, badtel: n("tel").filter(([b]) => b.tel).map(([b]) => b.tel).slice(0, 8), badreg: n("reg").length, regs: n("reg").map(([b]) => b.reg).slice(0, 8), badname: n("name").length, badrep: n("rep").length, badaddr: n("addr").length, nosplit: l.filter((b) => !b.addr2).length, odd: l.filter((b) => !/\d/.test(b.addr) || b.addr.length > 60 || b.addr2.length > 40).map((b) => b.addr + "|" + b.addr2).slice(0, 8), some: l.slice(0, 4).map((b) => b.addr + "|" + b.addr2) });
-});
 app.get("/auth/google", async (c) => {
   if (!ready(c.env)) return c.redirect("/login?e=ready");
   const state = token();
