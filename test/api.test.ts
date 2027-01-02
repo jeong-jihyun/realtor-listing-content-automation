@@ -296,6 +296,9 @@ test("건축물대장에서 층수, 승인일, 주차, 전용면적을 찾고 �
   assert.equal(read(two, [], [E({}), E({ mgmBldrgstPk: "u2", dongNm: "102동" })], "", "1203").why, "many"); assert.equal(read(two, [], [], "", "").list.length, 2); assert.equal(read(two, [], [], "", "9").why, "none");
   const home = read([T("h", "", { regstrGbCd: "1", useAprDay: " ", grndFlrCnt: 0, indrAutoUtcnt: 1, oudrAutoUtcnt: 2 })], [], [], "", "201"); assert.equal(home.why, "single"); assert.deepEqual(toData(home.list[0], home.unit), { park: "3", parkBy: "all" });
   assert.equal(read([T("s", "")], [], [E({ dongNm: " ", flrGbCd: "10", flrNo: 1 })], "", "1203").unit!.floor, "B1");
+  // 진짜 자료에서 본 모양: 건물명에 동이 들어 있음, 동 칸에 건물명이 또 있음, 주차 0
+  assert.deepEqual(read([T("1", "219", { bldNm: "대치아파트219동" }), T("2", "대림빌라", { bldNm: "대림빌라" }), T("3", "9", { bldNm: "하늘" })], [], []).list.map((b) => b.name), ["대림빌라", "대치아파트219동", "하늘 9동"]);
+  const solo = [T("s", "대림빌라", { bldNm: "대림빌라" })], su = [E({ dongNm: "대림빌라" })]; assert.equal(read(solo, [], su, "가", "1203").unit!.area, "59.94"); assert.equal(read(two, [], [E({})], "109", "1203").why, "none");
   // 서버: 로그인, 주소 확인, 호수 표기를 바꿔 다시 찾기, 활용신청 안내
   const was = globalThis.fetch, asked: string[] = [], e = { ...env, DATA_GO_KR_KEY: "se/cret" }, P = "/ledger?bcode=1144012300&jibun=" + encodeURIComponent("서울 마포구 망원동 1-12") + "&dong=101&ho=1203"; assert.equal((await call(P, { cookie: "", env: e })).status, 401);
   let deny = false; const body = (item: object[]) => Response.json({ response: { header: { resultCode: "00" }, body: { items: item.length ? { item } : "", totalCount: item.length } } });

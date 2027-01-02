@@ -22,6 +22,7 @@ export function LedgerBox({ v, put, floor }: { v: Data; put: (x: Data) => void; 
     {got && <div className="card sky col" role="status"><h3>건축물대장에서 찾았어요</h3>
       {got.list.length > 1 && <div className="f" role="group" aria-label="건물 고르기"><span className="lb">어느 건물인가요</span><div className="chips">{got.list.slice(0, 40).map((i) => <button type="button" key={i.id} className="chip" aria-pressed={at === i.id} onClick={() => setAt(i.id)}>{i.name}</button>)}</div>{got.list.length > 40 && <p className="m">건물이 {got.list.length}개예요. 동을 적고 다시 불러오면 바로 찾아요.</p>}</div>}
       {(b || got.unit) && <div className="of"><dl>{show.map(([k, t, u]) => <div key={k}><dt>{t}</dt><dd>{x[k]}{u}{v[k] && v[k] !== x[k] && <span className="m"> (지금 적은 값 {v[k]}{u})</span>}{k === "park" && b?.shared && <span className="m"> (단지 전체)</span>}</dd></div>)}</dl></div>}
+      {b && !b.park && <p className="m">주차대수는 대장에 적혀 있지 않아요. 확인해서 직접 적어 주세요.</p>}
       {got.why && <p className="m">{WHY[got.why]}</p>}
       {show.length > 0 && <button type="button" className="btn" onClick={() => { put(x); setGot(null); toast(`${show.map(([, t]) => t).join(", ")}을(를) 채웠어요.`); }}>이 값으로 채우기</button>}
       <p className="m">위반건축물인지는 이 자료에 없어요. 정부24에서 건축물대장을 떼어 확인해 주세요.</p></div>}</div>;
