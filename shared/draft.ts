@@ -97,6 +97,7 @@ export function prompt(type: Type, tone: Tone, d: Data, fix: string[] = []): { s
    쾌적, 깔끔, 편리, 아늑, 넉넉, 우수처럼 이 매물을 좋게 평가하는 말도 쓰지 않는다. '자랑할 점'은 적힌 사실만 옮기고 상태나 효과를 덧붙이지 않는다. (나쁜 예: "욕실을 새로 고쳐 깔끔해요" / 좋은 예: "욕실은 2025년에 새로 고쳤어요. 어디까지 고쳤는지 보러 오실 때 확인해 보세요.")
 5. 사람을 가리는 표현(나이, 성별, 국적, 가족 형태)을 쓰지 않는다.
 6. 맞춤법과 띄어쓰기를 지키고, 같은 말을 되풀이하지 않는다. 이모지, 별표, 마크다운, 번역투를 쓰지 않는다.
+   관리비에 무엇이 들어 있는지, 집이 비어 있는지처럼 적히지 않은 것은 단정하지 말고 문의하거나 확인해 보라고 쓴다.
 7. 사무소 이름, 전화번호, 주소의 지번은 쓰지 않는다. 앱이 글 끝에 따로 붙인다.
 8. 위반건축물이나 미등기건물이라고 적혀 있으면 그 사실을 숨기지 말고 쓴다.
 9. 말투: ${tone === "talk" ? "이웃에게 말하듯 친근한 대화체. '~해요', '~예요'로 끝낸다. 호들갑스럽지 않게 쓴다." : "차분한 안내체. '~합니다', '~입니다'로 끝낸다."}
@@ -118,7 +119,7 @@ ${plan(d).map((x, n) => `  ${n + 1}) ${x}`).join("\n")}
 - say: 그 장면에서 읽을 말. 장면마다 30자 안팎, 다섯 장면을 모두 합쳐 150자 안팎으로 쓴다. 180자를 넘기지 않는다. 정보를 다 넣으려 하지 말고 중요한 것만 고른다. 숫자와 단위는 매물 정보의 표기 그대로 쓴다.
 - tags: 지역, 매물 종류, 거래 형태를 넣은 태그 5~8개. # 없이 쓴다.`;
   const schema = type === "blog" ? obj({ title: S, parts: arr(obj({ h: S, p: S }), plan(d).length, plan(d).length), tags: arr(S, 8, 12) }) : obj({ title: S, scenes: arr(obj({ cap: S, say: S }), 5, 5), tags: arr(S, 5, 8) });
-  return { system, schema, user: `${ask}\n\n[매물 정보]\n${facts(d)}${fix.length ? `\n\n[앞서 쓴 글에서 고칠 점]\n${fix.map((x) => `- ${x}`).join("\n")}\n고칠 점을 모두 반영해 처음부터 다시 쓴다.` : ""}` };
+  return { system, schema, user: `${ask}\n\n[매물 정보]\n${facts(d)}\n\n[말투] 모든 문장을 ${tone === "talk" ? "'~해요', '~예요', '~세요'로 끝낸다. '~합니다', '~입니다'는 쓰지 않는다." : "'~합니다', '~입니다'로 끝낸다. '~해요', '~예요'는 쓰지 않는다."}${fix.length ? `\n\n[앞서 쓴 글에서 고칠 점]\n${fix.map((x) => `- ${x}`).join("\n")}\n고칠 점을 모두 반영해 처음부터 다시 쓴다.` : ""}` };
 }
 /** 근거가 없거나 쓰면 안 되는 말이 든 문장을 본문에서 뺍니다 */
 export function prune(type: Type, x: Blog | Short, d: Data): Blog | Short {
@@ -127,9 +128,11 @@ export function prune(type: Type, x: Blog | Short, d: Data): Blog | Short {
   return { ...x, parts: (x as Blog).parts.map((p) => ({ ...p, p: p.p.split(/\n\s*\n/).map((g) => g.split(/(?<=[.!?])\s+/).filter((s) => !bad(s)).join(" ")).filter(Boolean).join("\n\n") })).filter((p) => p.p) } as Blog;
 }
 /** AI가 쓴 글에서 다시 쓰게 할 문제 */
-export function faults(type: Type, x: Blog | Short, d: Data): string[] {
+export function faults(type: Type, x: Blog | Short, d: Data, tone: Tone): string[] {
   const s = textOf(type, x), out = banned(s).map((b) => `"${b.w}" 표현을 빼라`), n = strange(s, d), nice = [...new Set(s.match(PRAISE) ?? [])], len = type === "blog" ? (x as Blog).parts.reduce((a, p) => a + p.p.length, 0) : (x as Short).scenes.reduce((a, c) => a + c.say.length, 0);
   if (n.length) out.push(`매물 정보에 없는 숫자 ${n.join(", ")}을 빼라`);
+  const hard = (s.match(/니다[.!?\n]/g) ?? []).length, soft = (s.match(/[요죠][.!?\n]/g) ?? []).length;
+  if (tone === "talk" ? hard > soft : soft > hard) out.push(tone === "talk" ? "모든 문장을 '~해요', '~예요'로 끝내라" : "모든 문장을 '~합니다', '~입니다'로 끝내라");
   const e = extra(s, d); if (e.length) out.push(`매물 정보에 없는 말(${e.join(", ")})을 쓴 문장을 빼라`);
   if (nice.length) out.push(`근거 없이 좋게 평가하는 말(${nice.join(", ")})을 빼고 사실만 적어라`);
   if (type === "blog" && len < CHARS * 0.7) out.push(`본문이 ${len}자로 짧다. ${CHARS}자 안팎으로 늘려라`);
