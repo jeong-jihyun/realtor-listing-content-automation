@@ -1,10 +1,11 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { check, clean, regKey, type Office } from "../shared/office.ts";
-import { clean as cleanL, lacks, wrong, type Listing } from "../shared/listing.ts";
+import { area, clean as cleanL, dealOf, kindOf, lacks, lines, priceText, titleOf, wrong, type Listing } from "../shared/listing.ts";
 import { PAGE, isArea, looksReg, names, toBroker, type Broker } from "../shared/broker.ts";
 import { LIMIT, MAX, cleanMeta, hasExif, isJpeg, type Photo } from "../shared/photo.ts";
-import { cleanDraft, faults, place, prompt, prune, stamp, tidy, type Blog, type Draft, type Short, type Tone, type Type } from "../shared/draft.ts";
+import { checks, cleanDraft, faults, mustText, order, paste, script, place, prompt, prune, stamp, tidy, type Blog, type Draft, type Short, type Tone, type Type } from "../shared/draft.ts";
+import { DAYS as OPEN, TRIES, key, stateOf, type Approval, type Doc, type Log } from "../shared/approval.ts";
 import { write } from "./gemini.ts";
 import { SourceError, ask, type Why } from "./brokers.ts";
 import type { Store } from "./store.ts";
@@ -27,6 +28,9 @@ const TABLES = [
   "create table if not exists photos (id text primary key, listing_id text not null, pos integer not null, w integer not null, h integer not null, masks text not null, checked integer not null, v integer not null, size integer not null, created_at integer not null)",
   // 블로그 글과 숏폼 대본. 매물마다 종류별로 하나씩이고, 모양은 shared/draft.ts가 지킵니다
   "create table if not exists drafts (id text primary key, listing_id text not null, type text not null, tone text not null, data text not null, base text not null, ver integer not null, updated_at integer not null, unique (listing_id, type))",
+  // 중개사 승인 요청과 그동안의 기록. 모양은 shared/approval.ts
+  "create table if not exists approvals (id text primary key, listing_id text not null, type text not null, token text not null unique, code text not null, pass text not null, status text not null, key text not null, tries integer not null, until integer not null, by text not null, note text not null, seen integer not null, answered_at integer not null, created_at integer not null)",
+  "create table if not exists logs (id text primary key, listing_id text not null, type text not null, at integer not null, act text not null, who text not null, note text not null, text text not null)",
   "create index if not exists photos_listing on photos (listing_id, pos)",
 ];
 // 이미 만들어진 표에 나중에 더한 칸. 지우지 말고 아래에 이어 적으세요
@@ -188,7 +192,7 @@ app.put("/listings/:id", async (c) => {
 });
 app.delete("/listings/:id", async (c) => {
   const id = c.req.param("id"), d = await db(c), n = (await d.all("select 1 from photos where listing_id = ? limit 1", id)).length;
-  await d.run(["delete from photos where listing_id = ?", id], ["delete from drafts where listing_id = ?", id], ["delete from listings where id = ?", id]);
+  await d.run(["delete from photos where listing_id = ?", id], ["delete from drafts where listing_id = ?", id], ["delete from approvals where listing_id = ?", id], ["delete from logs where listing_id = ?", id], ["delete from listings where id = ?", id]);
   if (n) await (await files(c, id)).run(["delete from files"]);
   return c.json({ ok: true });
 });
@@ -253,14 +257,23 @@ const toneOf = (x: unknown): Tone => (x === "info" ? "info" : "talk");
 app.use("/drafts", need);
 app.get("/drafts", async (c) => c.json((await (await db(c)).all<any>(`select ${DCOLS} from drafts`)).map(toDraft)));
 /** 매물, 사무소, 확인을 마친 사진을 한 번에 읽습니다 */
-async function source(c: C) {
-  const d = await db(c), id = c.req.param("id") ?? "", [l] = await d.all<{ data: string }>("select data from listings where id = ?", id); if (!l) return null;
-  const data = cleanL(JSON.parse(l.data)), [o] = await d.all<Office>(`select ${COLS} from offices where id = ?`, data.office ?? ""), ps = await d.all<{ id: string; checked: number }>("select id, checked from photos where listing_id = ? order by pos, created_at", id);
-  return { d, id, data, o, ids: ps.filter((p) => p.checked).map((p) => p.id), left: ps.filter((p) => !p.checked).length };
+async function source(c: C, id = c.req.param("id") ?? "") {
+  const d = await db(c), [l] = await d.all<{ data: string }>("select data from listings where id = ?", id); if (!l) return null;
+  const data = cleanL(JSON.parse(l.data)), [o] = await d.all<Office>(`select ${COLS} from offices where id = ?`, data.office ?? ""), ps = await d.all<{ id: string; checked: number; v: number }>("select id, checked, v from photos where listing_id = ? order by pos, created_at", id);
+  return { d, id, data, o, ps, ids: ps.filter((p) => p.checked).map((p) => p.id), left: ps.filter((p) => !p.checked).length };
 }
+type Source = NonNullable<Awaited<ReturnType<typeof source>>>;
+const HOLD = { error: "중개사가 보고 있는 글이라 고칠 수 없어요. 고치려면 승인 요청을 먼저 취소해 주세요." };
+const ACOLS = "id, listing_id, type, token, code, status, key, tries, until, by, note, seen, answered_at, created_at";
+const log = (id: string, type: Type, act: string, who: string, note = "", text = ""): [string, ...(string | number)[]] => ["insert into logs (id, listing_id, type, at, act, who, note, text) values (?, ?, ?, ?, ?, ?, ?, ?)", crypto.randomUUID(), id, type, Date.now(), act, who, note, text];
+const draftOf = async (s: Source, type: Type) => { const [r] = await s.d.all<any>(`select ${DCOLS} from drafts where listing_id = ? and type = ?`, s.id, type); return r ? toDraft(r) : null; };
+const lastOf = async (s: Source, type: Type) => (await s.d.all<Approval>(`select ${ACOLS} from approvals where listing_id = ? and type = ? order by created_at desc, rowid desc limit 1`, s.id, type))[0];
+/** 지금 중개사가 보고 있는 요청이 있으면 돌려줍니다 */
+async function waiting(s: Source, type: Type) { const a = await lastOf(s, type); if (a?.status !== "wait") return null; const x = await draftOf(s, type); return x && stateOf(a, key(x, s.data, s.o, s.ps)) === "wait" ? a : null; }
 app.post("/listings/:id/drafts/:type{blog|short}", async (c) => {
   const s = await source(c), type = c.req.param("type") as Type, tone = toneOf(((await body(c)) as { tone?: unknown } | null)?.tone);
   if (!s) return c.json({ error: "이미 지워진 매물입니다." }, 404);
+  if (await waiting(s, type)) return c.json(HOLD, 409);
   if (!s.o || lacks(s.data).length) return c.json({ error: "매물 정보를 모두 채운 뒤에 만들 수 있어요." }, 409);
   if (!s.ids.length || s.left) return c.json({ error: "사진을 모두 확인한 뒤에 만들 수 있어요." }, 409);
   let best: Blog | Short | null = null, bad: string[] = [];
@@ -277,13 +290,81 @@ app.post("/listings/:id/drafts/:type{blog|short}", async (c) => {
   const now = Date.now(), x = place(type, best, s.ids), base = stamp(s.data, s.o);
   await s.d.run(["insert into drafts (id, listing_id, type, tone, data, base, ver, updated_at) select ?, id, ?, ?, ?, ?, 1, ? from listings where id = ? on conflict (listing_id, type) do update set tone = excluded.tone, data = excluded.data, base = excluded.base, ver = ver + 1, updated_at = excluded.updated_at", crypto.randomUUID(), type, tone, JSON.stringify(x), base, now, s.id]);
   const [r] = await s.d.all<any>(`select ${DCOLS} from drafts where listing_id = ? and type = ?`, s.id, type);
+  if (r) await s.d.run(log(s.id, type, "초안 만듦", c.get("user").name));
   return r ? c.json(toDraft(r), 201) : c.json({ error: "이미 지워진 매물입니다." }, 404);
 });
 // fit: 바뀐 매물 정보에 글을 맞췄다고 사용자가 확인한 경우
 app.put("/listings/:id/drafts/:type{blog|short}", async (c) => {
   const s = await source(c), type = c.req.param("type") as Type, b = (await body(c)) as { data?: unknown; ver?: unknown; fit?: unknown } | null; if (!s) return c.json({ error: "이미 지워진 매물입니다." }, 404);
+  if (await waiting(s, type)) return c.json(HOLD, 409);
   const x = cleanDraft(type, b?.data, s.ids); if (!x) return c.json({ error: "제목과 내용을 적어 주세요." }, 422);
+  const was = await draftOf(s, type); if (was && was.ver === b?.ver && b?.fit !== true && JSON.stringify(was.data) === JSON.stringify(x)) return c.json(was); // 바뀐 것이 없으면 승인을 풀지 않습니다
   const n = await s.d.run(["update drafts set data = ?, base = case when ? then ? else base end, ver = ver + 1, updated_at = ? where listing_id = ? and type = ? and ver = ?", JSON.stringify(x), b?.fit === true ? 1 : 0, stamp(s.data, s.o), Date.now(), s.id, type, Number(b?.ver) || 0]);
   if (!n) return c.json({ error: "다른 창에서 글이 바뀌었어요. 화면을 새로 열어 주세요." }, 409);
   return c.json(toDraft((await s.d.all<any>(`select ${DCOLS} from drafts where listing_id = ? and type = ?`, s.id, type))[0]));
+});
+
+// 승인 요청 (운영자)
+app.use("/approvals", need);
+app.use("/approvals/*", need);
+app.get("/approvals", async (c) => c.json(await (await db(c)).all<Approval>(`select ${ACOLS} from approvals a where rowid = (select b.rowid from approvals b where b.listing_id = a.listing_id and b.type = a.type order by b.created_at desc, b.rowid desc limit 1)`)));
+app.put("/approvals/:aid/seen", async (c) => { await (await db(c)).run(["update approvals set seen = 1 where id = ? and status in ('ok', 'fix')", c.req.param("aid")]); return c.json({ ok: true }); });
+app.get("/listings/:id/drafts/:type{blog|short}/log", async (c) => c.json(await (await db(c)).all<Log>("select id, at, act, who, note, text from logs where listing_id = ? and type = ? order by at desc, rowid desc limit 100", c.req.param("id"), c.req.param("type"))));
+const four = () => { let n = 65536; while (n >= 60000) n = crypto.getRandomValues(new Uint16Array(1))[0]; return String(n % 10000).padStart(4, "0"); };
+app.post("/listings/:id/drafts/:type{blog|short}/ask", async (c) => {
+  const s = await source(c), type = c.req.param("type") as Type; if (!s) return c.json({ error: "이미 지워진 매물입니다." }, 404);
+  const x = await draftOf(s, type); if (!x) return c.json({ error: "글을 먼저 만들어 주세요." }, 409);
+  if (await waiting(s, type)) return c.json({ error: "이미 승인을 기다리고 있어요." }, 409);
+  if (((await body(c)) as { ver?: unknown } | null)?.ver !== x.ver) return c.json({ error: "다른 창에서 글이 바뀌었어요. 화면을 새로 열어 주세요." }, 409);
+  const k = checks(x, s.data, s.o).find((i) => i.stop && !i.ok); if (k) return c.json({ error: `점검을 통과해야 보낼 수 있어요. ${k.why}` }, 409);
+  const now = Date.now(), id = crypto.randomUUID();
+  await s.d.run(["update approvals set status = 'off' where listing_id = ? and type = ? and status = 'wait'", s.id, type], ["insert into approvals (id, listing_id, type, token, code, pass, status, key, tries, until, by, note, seen, answered_at, created_at) values (?, ?, ?, ?, ?, ?, 'wait', ?, 0, ?, '', '', 0, 0, ?)", id, s.id, type, token(), four(), token(), key(x, s.data, s.o, s.ps), now + OPEN * 864e5, now], log(s.id, type, "승인 요청", c.get("user").name));
+  return c.json(await lastOf(s, type), 201);
+});
+app.delete("/listings/:id/drafts/:type{blog|short}/ask", async (c) => {
+  const s = await source(c), type = c.req.param("type") as Type; if (!s) return c.json({ error: "이미 지워진 매물입니다." }, 404);
+  const n = await s.d.run(["update approvals set status = 'off' where listing_id = ? and type = ? and status = 'wait'", s.id, type]); if (!n) return c.json({ error: "중개사가 이미 답했어요. 화면을 새로 열어 주세요." }, 409);
+  await s.d.run(log(s.id, type, "요청 취소", c.get("user").name)); return c.json(await lastOf(s, type));
+});
+
+// 중개사가 여는 곳. 로그인이 없으므로 링크의 긴 값과 확인번호를 모두 맞혀야 내용이 나갑니다
+const SHUT = { gone: "열 수 없는 링크예요. 운영자에게 새 링크를 부탁해 주세요.", late: "링크 기한이 지났어요. 운영자에게 새 링크를 부탁해 주세요.", lock: "확인번호를 여러 번 틀려 링크를 잠갔어요. 운영자에게 새 링크를 부탁해 주세요.", stale: "글이나 매물 정보가 바뀌었어요. 운영자에게 새 링크를 부탁해 주세요." };
+const PASS = "mh_a";
+type Row = Approval & { pass: string };
+async function guest(c: C) {
+  const t = c.req.param("token") ?? "", d = await db(c), [a] = t.length > 30 ? await d.all<Row>(`select ${ACOLS}, pass from approvals where token = ?`, t) : [];
+  if (!a || a.status === "off") return { shut: "gone" as const };
+  if (a.until <= Date.now()) return { shut: "late" as const };
+  const s = await source(c, a.listing_id), x = s && await draftOf(s, a.type); if (!s || !x) return { shut: "gone" as const };
+  const k = key(x, s.data, s.o, s.ps); if (a.key !== k) return { shut: "stale" as const };
+  return { a, s, x, d, open: getCookie(c, PASS) === a.pass };
+}
+const shut = (c: C, why: keyof typeof SHUT) => c.json({ error: SHUT[why], shut: why }, 410);
+const doc = (g: { a: Approval; s: Source; x: Draft }): Doc => ({ type: g.a.type, name: titleOf(g.s.data), office: g.s.o?.name ?? "", sub: [area(g.s.data.jibun), kindOf(g.s.data)?.label, dealOf(g.s.data), priceText(g.s.data)].filter(Boolean).join(" · "), data: g.x.data, lines: lines(g.s.data, g.s.o), pics: order(g.x.data).filter((i) => g.s.ids.includes(i)), status: g.a.status, by: g.a.by, note: g.a.note, until: g.a.until });
+app.get("/ok/:token", async (c) => { const g = await guest(c); return g.shut ? shut(c, g.shut) : g.open ? c.json(doc(g)) : g.a.tries >= TRIES ? shut(c, "lock") : c.json({ ask: true }); });
+app.post("/ok/:token/open", async (c) => {
+  const g = await guest(c); if (g.shut) return shut(c, g.shut);
+  // 먼저 횟수를 올려, 한꺼번에 여러 번 보내도 다섯 번을 넘지 못하게 합니다
+  if (!(await g.d.run(["update approvals set tries = tries + 1 where id = ? and tries < ?", g.a.id, TRIES]))) return shut(c, "lock");
+  const code = ((await body(c)) as { code?: unknown } | null)?.code;
+  if (code !== g.a.code) { const [{ tries }] = await g.d.all<{ tries: number }>("select tries from approvals where id = ?", g.a.id); return tries >= TRIES ? shut(c, "lock") : c.json({ error: `확인번호가 달라요. ${TRIES - tries}번 더 해 볼 수 있어요.` }, 401); }
+  await g.d.run(["update approvals set tries = 0 where id = ?", g.a.id]);
+  setCookie(c, PASS, g.a.pass, { httpOnly: true, secure: secure(c), sameSite: "Lax", path: `/api/ok/${g.a.token}`, maxAge: OPEN * 86400 });
+  return c.json(doc(g));
+});
+app.get("/ok/:token/photo/:pid", async (c) => {
+  const g = await guest(c), pid = c.req.param("pid"); if (g.shut || !g.open || !order(g.x.data).includes(pid) || !g.s.ids.includes(pid)) return c.json({ error: "없는 사진입니다." }, 404);
+  const [f] = await (await files(c, g.s.id)).all<{ data: ArrayBuffer }>("select data from files where key = ?", `${pid}/m`); // 가린 사진만
+  return f ? c.body(f.data, 200, { "content-type": "image/jpeg", "cache-control": "private, max-age=3600" }) : c.json({ error: "없는 사진입니다." }, 404);
+});
+app.post("/ok/:token/answer", async (c) => {
+  const g = await guest(c); if (g.shut) return shut(c, g.shut); if (!g.open) return c.json({ error: "확인번호를 먼저 넣어 주세요." }, 401);
+  const b = (await body(c)) as { ok?: unknown; by?: unknown; note?: unknown } | null, trim = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim().slice(0, n) : ""), by = trim(b?.by, 20).replace(/\n/g, " "), note = trim(b?.note, 500), ok = b?.ok === true;
+  if (!by) return c.json({ errors: { by: "이름을 적어 주세요" } }, 422); if (!ok && !note) return c.json({ errors: { note: "고칠 내용을 적어 주세요" } }, 422);
+  const n = await g.d.run(["update approvals set status = ?, by = ?, note = ?, answered_at = ? where id = ? and status = 'wait'", ok ? "ok" : "fix", by, ok ? "" : note, Date.now(), g.a.id]);
+  if (!n) return c.json({ error: "이미 답한 링크예요. 화면을 새로 열어 주세요." }, 409);
+  // 무엇을 보고 승인했는지 글째로 남깁니다
+  const text = g.a.type === "blog" ? `${g.x.data.title}\n\n${paste(g.x.data as Blog, g.s.data, g.s.o, g.s.ids).text}` : `${g.x.data.title}\n\n${script(g.x.data as Short, g.s.ids)}\n\n${mustText(g.s.data, g.s.o)}`;
+  await g.d.run(log(g.s.id, g.a.type, ok ? "승인" : "수정 요청", by, ok ? "" : note, text));
+  return c.json({ ...doc(g), status: ok ? "ok" : "fix", by, note: ok ? "" : note } satisfies Doc);
 });

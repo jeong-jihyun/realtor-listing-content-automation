@@ -8,6 +8,7 @@ import { cleanMasks, cleanMeta, hasExif, strip } from "../shared/photo.ts";
 import { isArea, looksReg, match, names, split, toBroker } from "../shared/broker.ts";
 import { clean as cleanL, lacks, lines, won } from "../shared/listing.ts";
 import { banned, caption, checks, cleanDraft, extra, facts, paste, place, prompt, prune, script, strange, timing } from "../shared/draft.ts";
+import { key, stateOf } from "../shared/approval.ts";
 import { caret, tel } from "../shared/tel.ts";
 
 const O = "https://app.test", good = { name: "망원하늘 공인중개사사무소", rep: "김하늘", reg: "11440-2024-00001", tel: "02-555-0142", addr: "서울 마포구 망원동 1-1" };
@@ -221,4 +222,34 @@ test("초안을 만들고 고치고, 정보가 바뀌면 알려 준다", async (
 test("붙여넣을 글에 태그를 심을 수 없고, 숏폼 설명에도 표시사항이 들어간다", () => {
   const b = cleanDraft("blog", { title: "t", parts: [{ h: "<img src=x>", p: "<script>1</script>", pics: [] }], tags: [] }, []) as any; assert.ok(!/<script|<img/.test(paste(b, full, office, []).html));
   const s = cleanDraft("short", { title: "영상", scenes: [{ cap: "가", say: "나", pic: "p" }], tags: ["월세"] }, ["p"]) as any; assert.match(script(s, ["p"]), /0~30초\) · 사진 1/); assert.match(caption(s, full, office), /등록번호.*[\s\S]*#월세/); assert.equal(cleanDraft("short", {}, []), null);
+});
+test("승인 링크: 번호 확인, 승인, 바뀌면 풀림, 잠금, 취소, 기한", async () => {
+  const o = await (await call("/offices", { method: "POST", body: { ...office, reg: "11440-2024-00077" } })).json() as any, data = { ...full, office: o.id }, l = await (await call("/listings", { method: "POST", body: data })).json() as any, url = `/listings/${l.id}/drafts/blog`, fs = lite2(new DatabaseSync(":memory:")), e = { ...env, FILES: () => fs };
+  lite.exec(`insert into photos values ('pa','${l.id}',1,10,10,'[]',1,1,1,1),('pb','${l.id}',2,10,10,'[]',1,1,1,1)`);
+  const body = { title: "망원동 월세", parts: [{ h: "", p: "거실 기준 남향입니다.", pics: ["pa"] }], tags: ["월세"] };
+  lite.prepare("insert into drafts values (?,?,?,?,?,?,1,1)").run("dx", l.id, "blog", "info", JSON.stringify(body), "old");
+  const ask = (ver: number) => call(`${url}/ask`, { method: "POST", body: { ver } }), P = (t: string, p: string, b?: unknown, ck = "") => call(`/ok/${t}${p}`, { method: b === undefined ? "GET" : "POST", body: b, cookie: ck, env: e }), put = (data: unknown, ver: number, fit = false) => call(url, { method: "PUT", body: { data, ver, fit } });
+  assert.match((await (await ask(1)).json() as any).error, /점검/); // 매물 정보와 맞지 않는 글은 보낼 수 없음
+  const d = await (await put(body, 1, true)).json() as any; assert.equal((await ask(1)).status, 409);
+  const a = await (await ask(d.ver)).json() as any; assert.match(a.code, /^\d{4}$/); assert.equal(a.pass, undefined); assert.equal((await ask(d.ver)).status, 409); assert.equal((await put({ ...body, title: "몰래" }, d.ver)).status, 409);
+  // 번호를 넣기 전에는 아무 내용도 나가지 않음
+  assert.deepEqual(await (await P(a.token, "")).json(), { ask: true }); assert.equal((await P(a.token, "/photo/pa")).status, 404); assert.equal((await P(a.token, "/answer", { ok: true, by: "김" })).status, 401); assert.equal((await P("x".repeat(43), "")).status, 410);
+  const no = a.code === "0000" ? "1111" : "0000"; assert.match((await (await P(a.token, "/open", { code: no })).json() as any).error, /4번/);
+  const r = await P(a.token, "/open", { code: a.code }), ck = r.headers.get("set-cookie")!; assert.equal(r.status, 200); assert.match(ck, /HttpOnly/i); assert.match(ck, new RegExp(`Path=/api/ok/${a.token}`)); const c1 = ck.split(";")[0], seen = JSON.stringify(await r.json());
+  for (const x of ["777", "비밀메모", "월드컵로", a.token, a.code]) assert.ok(!seen.includes(x), x); assert.ok(seen.includes("02-555-0142"));
+  await P(a.token, "", undefined, c1); await fs.run(["create table if not exists files (key text primary key, data blob not null)"], ["insert into files values ('pa/m', ?)", new ArrayBuffer(4)], ["insert into files values ('pa/o', ?)", new ArrayBuffer(8)], ["insert into files values ('pb/m', ?)", new ArrayBuffer(4)]);
+  assert.equal((await (await P(a.token, "/photo/pa", undefined, c1)).arrayBuffer()).byteLength, 4); assert.equal((await P(a.token, "/photo/pb", undefined, c1)).status, 404); // 글에 없는 사진
+  assert.equal((await P(a.token, "/answer", { ok: false, by: "이하늘" }, c1)).status, 422); assert.equal((await P(a.token, "/answer", { ok: true }, c1)).status, 422);
+  assert.equal((await P(a.token, "/answer", { ok: true, by: "이하늘" }, c1)).status, 200); assert.equal((await P(a.token, "/answer", { ok: false, by: "이하늘", note: "x" }, c1)).status, 409);
+  const now = async (dd = data) => { const ap = (await (await call("/approvals")).json() as any[]).find((x) => x.listing_id === l.id), dr = (await (await call("/drafts")).json() as any[]).find((x) => x.listing_id === l.id), ps = (await (await call("/photos")).json() as any[]), of = (await (await call("/offices")).json() as any[]).find((x) => x.id === o.id); return stateOf(ap, key(dr, cleanL(dd), of, ps)); };
+  assert.equal(await now(), "ok"); assert.equal((await (await put(body, d.ver)).json() as any).ver, d.ver); assert.equal(await now(), "ok"); // 바뀐 것 없는 저장
+  lite.exec("update photos set v = 2 where id = 'pb'"); assert.equal(await now(), "ok"); lite.exec("update photos set v = 2 where id = 'pa'"); assert.equal(await now(), "stale"); // 쓴 사진만 봄
+  const b = await (await ask(d.ver)).json() as any; assert.equal(await now(), "wait"); assert.equal((await P(a.token, "", undefined, c1)).status, 410);
+  await call(`/listings/${l.id}`, { method: "PUT", body: { ...data, rent: "90" } }); assert.match((await (await P(b.token, "/open", { code: b.code })).json() as any).error, /바뀌었어요/); await call(`/listings/${l.id}`, { method: "PUT", body: data });
+  await Promise.all(Array.from({ length: 9 }, () => P(b.token, "/open", { code: b.code === "0000" ? "1111" : "0000" }))); assert.equal(await now(), "lock"); assert.equal((await P(b.token, "/open", { code: b.code })).status, 410);
+  const f = await (await ask(d.ver)).json() as any, c2 = (await P(f.token, "/open", { code: f.code })).headers.get("set-cookie")!.split(";")[0]; await P(f.token, "/answer", { ok: false, by: "이하늘", note: "관리비를 고쳐 주세요" }, c2); assert.equal(await now(), "fix"); assert.equal((await put({ ...body, title: "고침" }, d.ver)).status, 200);
+  const g = await (await ask(d.ver + 1)).json() as any; assert.equal((await call(`${url}/ask`, { method: "DELETE" })).status, 200); assert.equal(await now(), "none"); assert.equal((await P(g.token, "")).status, 410);
+  const h = await (await ask(d.ver + 1)).json() as any; lite.exec(`update approvals set until = 1 where id = '${h.id}'`); assert.equal(await now(), "late"); assert.equal((await P(h.token, "/open", { code: h.code })).status, 410);
+  const logs = await (await call(`${url}/log`)).json() as any[]; assert.deepEqual(logs.filter((x) => x.text).map((x) => [x.act, x.who, x.note]), [["수정 요청", "이하늘", "관리비를 고쳐 주세요"], ["승인", "이하늘", ""]]); assert.match(logs.at(-2).text + logs.find((x) => x.act === "승인").text, /망원동 월세[\s\S]*등록번호/);
+  assert.equal((await call("/approvals", { cookie: "" })).status, 401); await call(`/listings/${l.id}`, { method: "DELETE", env: e }); assert.equal((await (await call("/approvals")).json() as any[]).length, 0); assert.equal((lite.prepare("select count(*) n from logs").get() as any).n, 0);
 });
