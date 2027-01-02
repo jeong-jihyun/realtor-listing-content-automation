@@ -40,6 +40,7 @@ export function clean(x: unknown): Data {
   for (const k of DATE) if (/^\d{4}-\d{2}-\d{2}$/.test(s(k)) && real(s(k))) out[k] = s(k);
   if (/^\d{4}-(0[1-9]|1[0-2])$/.test(s("month"))) out.month = s("month");
   if (/^\d{5}$/.test(s("zip"))) out.zip = s("zip");
+  if (/^\d{10}$/.test(s("bcode"))) out.bcode = s("bcode"); // 법정동코드. 건축물대장을 찾을 때 씁니다
   const f = s("floor").toUpperCase().replace(/\s|층/g, "").replace(/^지하|^-/, "B"); if (/^B?[1-9]\d{0,2}$/.test(f)) out.floor = f;
   const inc = s("inc").split(",").filter((i) => FEES.some((y) => y[0] === i)); if (inc.length) out.inc = [...new Set(inc)].sort().join(",");
   return out;

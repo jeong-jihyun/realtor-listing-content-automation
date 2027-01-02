@@ -10,6 +10,7 @@ import { clean as cleanL, lacks, lines, won } from "../shared/listing.ts";
 import { banned, caption, checks, cleanDraft, extra, facts, paste, place, prompt, prune, script, strange, timing } from "../shared/draft.ts";
 import { key, stateOf } from "../shared/approval.ts";
 import { cleanUrl, placeOf, postState } from "../shared/post.ts";
+import { lotOf, plain, read, toData } from "../shared/ledger.ts";
 import { caret, tel } from "../shared/tel.ts";
 
 const O = "https://app.test", good = { name: "망원하늘 공인중개사사무소", rep: "김하늘", reg: "11440-2024-00001", tel: "02-555-0142", addr: "서울 마포구 망원동 1-1" };
@@ -285,4 +286,22 @@ test("글 지우기, 올린 글 고치기와 내리기, 거래 완료", async ()
   await call(`/listings/${l.id}/done`, { method: "PUT", body: { done: false } }); await act("up", p.id); assert.equal(await one(), "edit"); await act("down", p.id);
   for (const x of ["/posts", `/posts/${p.id}`]) assert.equal((await call(x, { cookie: "", method: x === "/posts" ? "GET" : "DELETE" })).status, 401);
   assert.equal((await call(`/listings/${l.id}`, { method: "DELETE", env: e })).status, 200); assert.equal((await (await call("/posts")).json() as any[]).length, 0);
+});
+test("건축물대장에서 층수, 승인일, 주차, 전용면적을 찾고 모르는 값은 비워 둔다", async () => {
+  assert.deepEqual(lotOf("서울 마포구 망원동 1-12"), { plat: "0", bun: "0001", ji: "0012" }); assert.deepEqual(lotOf("경기 양평군 서종면 문호리 산 12"), { plat: "1", bun: "0012", ji: "0000" }); assert.equal(lotOf("서울 마포구 망원동"), null);
+  assert.equal(plain("제101동"), plain("101 동")); assert.equal(plain("B101호"), "B101");
+  const T = (id: string, dongNm: string, x = {}) => ({ mgmBldrgstPk: id, bldNm: "하늘", dongNm, regstrGbCd: "2", mainAtchGbCd: 0, grndFlrCnt: 15, useAprDay: "20180521", ...x }), E = (o: object) => ({ mgmBldrgstPk: "u", dongNm: "101동", hoNm: "1203호", exposPubuseGbCd: "1", mainAtchGbCd: "0", flrGbCd: "20", flrNo: 12, area: 59.94, ...o });
+  const two = [T("a", "101동"), T("b", "102동"), T("c", "관리동", { mainAtchGbCd: "1" })], r = read(two, [{ totPkngCnt: 300 }], [E({}), E({ exposPubuseGbCd: "2", area: 20 })], "101", "1203");
+  assert.deepEqual(toData(r.list[0], r.unit), { total: "15", approved: "2018-05-21", park: "300", parkBy: "all", area: "59.94", floor: "12" }); assert.equal(r.list.length, 1); assert.equal(r.list[0].shared, true);
+  assert.equal(read(two, [], [E({}), E({ mgmBldrgstPk: "u2", dongNm: "102동" })], "", "1203").why, "many"); assert.equal(read(two, [], [], "", "").list.length, 2); assert.equal(read(two, [], [], "", "9").why, "none");
+  const home = read([T("h", "", { regstrGbCd: "1", useAprDay: " ", grndFlrCnt: 0, indrAutoUtcnt: 1, oudrAutoUtcnt: 2 })], [], [], "", "201"); assert.equal(home.why, "single"); assert.deepEqual(toData(home.list[0], home.unit), { park: "3", parkBy: "all" });
+  assert.equal(read([T("s", "")], [], [E({ dongNm: " ", flrGbCd: "10", flrNo: 1 })], "", "1203").unit!.floor, "B1");
+  // 서버: 로그인, 주소 확인, 호수 표기를 바꿔 다시 찾기, 활용신청 안내
+  const was = globalThis.fetch, asked: string[] = [], e = { ...env, DATA_GO_KR_KEY: "se/cret" }, P = "/ledger?bcode=1144012300&jibun=" + encodeURIComponent("서울 마포구 망원동 1-12") + "&dong=101&ho=1203"; assert.equal((await call(P, { cookie: "", env: e })).status, 401);
+  let deny = false; const body = (item: object[]) => Response.json({ response: { header: { resultCode: "00" }, body: { items: item.length ? { item } : "", totalCount: item.length } } });
+  globalThis.fetch = (async (u: any) => { const x = new URL(String(u)); asked.push(x.pathname.split("/").pop() + (x.searchParams.get("hoNm") ?? "")); assert.equal(x.searchParams.get("sigunguCd"), "11440"); assert.equal(x.searchParams.get("bjdongCd"), "12300"); assert.equal(x.searchParams.get("ji"), "0012"); return deny ? new Response("Forbidden", { status: 403 }) : body(x.pathname.endsWith("TitleInfo") && !x.pathname.includes("Recap") ? two : x.searchParams.get("hoNm") === "1203" ? [E({ hoNm: "1203" })] : []); }) as any;
+  try {
+    const x = await (await call(P, { env: e })).json() as any; assert.equal(x.unit.area, "59.94"); assert.ok(asked.includes("getBrExposPubuseAreaInfo1203호") && asked.includes("getBrExposPubuseAreaInfo1203"));
+    assert.equal((await call("/ledger?bcode=1&jibun=x", { env: e })).status, 422); deny = true; const d = await call(P, { env: e }), t = await d.text(); assert.equal(d.status, 503); assert.match(t, /활용신청/); assert.ok(!t.includes("cret"));
+  } finally { globalThis.fetch = was; }
 });

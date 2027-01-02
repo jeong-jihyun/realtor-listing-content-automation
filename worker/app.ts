@@ -8,7 +8,8 @@ import { checks, cleanDraft, faults, mustText, order, paste, script, place, prom
 import { DAYS as OPEN, TRIES, key, stateOf, type Approval, type Doc, type Log } from "../shared/approval.ts";
 import { cleanUrl, type Post } from "../shared/post.ts";
 import { write } from "./gemini.ts";
-import { SourceError, ask, type Why } from "./brokers.ts";
+import { lotOf, plain, read } from "../shared/ledger.ts";
+import { LEDGER, SourceError, ask, type Row as Src, type Why } from "./brokers.ts";
 import type { Store } from "./store.ts";
 
 export type Env = { DB: Store; FILES?: (listing: string) => Store; GOOGLE_CLIENT_ID?: string; GOOGLE_LOGIN_SECRET?: string; GOOGLE_CLIENT_SECRET?: string; ADMIN_EMAILS?: string; DATA_GO_KR_KEY?: string; GEMINI_API_KEY?: string };
@@ -171,6 +172,20 @@ app.get("/brokers", async (c) => {
     const rows = new Map<string, Broker>(); for (const r of got) for (const x of r.rows) { const b = toBroker(x); rows.set(`${regKey(b.reg)}|${b.name}`, b); }
     return c.json({ total: rows.size, rows: [...rows.values()] });
   } catch (e) { const why = e instanceof SourceError ? e.why : "down"; console.error(`[brokers] ${why}`); return c.json({ error: SORRY[why] }, 503); }
+});
+
+// 건축물대장. 주소의 법정동코드와 번지로 찾고, 찾은 값은 저장하지 않습니다
+app.use("/ledger", need);
+app.get("/ledger", async (c) => {
+  const q = (k: string) => (c.req.query(k) ?? "").trim().slice(0, 80), code = q("bcode"), lot = lotOf(q("jibun")), dong = q("dong"), ho = plain(q("ho")); if (!/^\d{10}$/.test(code) || !lot) return c.json({ error: "주소 검색으로 주소를 다시 골라 주세요." }, 422);
+  const get = async (op: string, pages: number, more: Record<string, string> = {}) => {
+    const one = (p: number) => ask(c.env.DATA_GO_KR_KEY, { sigunguCd: code.slice(0, 5), bjdongCd: code.slice(5), platGbCd: lot.plat, bun: lot.bun, ji: lot.ji, pageNo: String(p), ...more }, `${LEDGER}/${op}`), a = await one(1), rest = Math.min(pages, Math.ceil(a.total / 100));
+    return [...a.rows, ...(await Promise.all(Array.from({ length: Math.max(0, rest - 1) }, (_, i) => one(i + 2)))).flatMap((x) => x.rows)];
+  };
+  // 호수는 대장마다 "1203호"나 "1203"으로 다르게 적혀 있어 차례로 찾습니다
+  const units = async (): Promise<Src[]> => { if (!ho) return []; for (const h of [`${ho}호`, ho]) { const r = await get("getBrExposPubuseAreaInfo", 6, { hoNm: h }); if (r.length) return r; } return []; };
+  try { const [a, b, u] = await Promise.all([get("getBrTitleInfo", 3), get("getBrRecapTitleInfo", 1), units()]); return c.json(read(a, b, u, dong, ho)); }
+  catch (e) { const why = e instanceof SourceError ? e.why : "down"; console.error(`[ledger] ${why}`); return c.json({ error: why === "key" ? "건축물대장을 쓰려면 공공데이터포털에서 '국토교통부_건축HUB_건축물대장정보 서비스'를 활용신청해 주세요." : why === "nokey" ? "공공데이터 인증키가 아직 연결되지 않았어요." : why === "limit" ? "오늘 불러올 수 있는 횟수를 다 썼어요. 내일 다시 해 주세요." : "건축물대장 자료가 지금 답하지 않아요. 조금 뒤 다시 하거나 직접 적어 주세요." }, 503); }
 });
 
 app.use("/listings/*", need);

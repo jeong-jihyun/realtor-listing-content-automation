@@ -5,6 +5,7 @@ import type { Office } from "../shared/office.ts";
 import { src, type Photo } from "../shared/photo.ts";
 import { Photos } from "./photos";
 import { ApiError, api } from "./api";
+import { LedgerBox } from "./ledger";
 import { AddressSearch } from "./address";
 import { A, Top, go, toast } from "./ui";
 const KEY = "mh_draft:"; // 적던 내용. 이 창을 닫거나 로그아웃하면 사라집니다
@@ -73,12 +74,13 @@ export function ListingForm({ item, offices, reload }: { item?: Listing; offices
         {F("office", "중개사무소", <select id="l-office" value={v.office ?? ""} onChange={(e) => put({ office: e.target.value })}><option value="">골라 주세요</option>{offices.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>)}</section>
       {g && v.deal && <>
         <section className="card col"><h2>어디에 있나요</h2>
-          {F("jibun", "지번 주소", <><div className="zip"><input id="l-jibun" maxLength={80} placeholder="주소 검색을 눌러 찾으세요" value={v.jibun ?? ""} onChange={(e) => put({ jibun: e.target.value, zip: "", road: "" })} /><button type="button" className="btn t" onClick={() => setFind(true)}>주소 검색</button></div>{v.road && <p className="m">도로명: {v.road}</p>}</>, { hint: g === "shop" || g === "land" ? `광고에는 "${area(d.jibun) || "○○동"}"까지만 나와요.` : undefined })}
+          {F("jibun", "지번 주소", <><div className="zip"><input id="l-jibun" maxLength={80} placeholder="주소 검색을 눌러 찾으세요" value={v.jibun ?? ""} onChange={(e) => put({ jibun: e.target.value, zip: "", road: "", bcode: "" })} /><button type="button" className="btn t" onClick={() => setFind(true)}>주소 검색</button></div>{v.road && <p className="m">도로명: {v.road}</p>}</>, { hint: g === "shop" || g === "land" ? `광고에는 "${area(d.jibun) || "○○동"}"까지만 나와요.` : undefined })}
           {g === "house" && box("hideLot", "의뢰인이 지번 공개를 원하지 않아요 (동까지만 표시)")}
           {F("name", g === "land" ? "부를 이름 (선택)" : "건물·단지 이름 (선택)", inp("name", { ph: g === "land" ? "예: 도로변 대지" : "예: 망원하늘아파트" }), { hint: "목록에서 알아보기 쉽게 쓰는 이름이에요." })}
           {g !== "land" && <div className="two">{g === "home" && F("dong", "동 (있으면)", inp("dong", { ph: "예: 101", max: 10 }))}{F("ho", "호수 (광고에 안 나옴)", inp("ho", { ph: "예: 1203", max: 10 }))}</div>}
           {((g === "home" && !whole(d)) || g === "shop") && F("floor", "해당 층", inp("floor", { ph: "예: 12, 지하는 B1", max: 6 }))}
-          {g === "home" && !whole(d) && box("hideFloor", "의뢰인이 층 공개를 원하지 않아요")}{g === "home" && !whole(d) && v.hideFloor && F("band", "대신 표시할 층", chips("band", [["저", "저층"], ["중", "중층"], ["고", "고층"]]), { grp: true })}</section>
+          {g === "home" && !whole(d) && box("hideFloor", "의뢰인이 층 공개를 원하지 않아요")}{g === "home" && !whole(d) && v.hideFloor && F("band", "대신 표시할 층", chips("band", [["저", "저층"], ["중", "중층"], ["고", "고층"]]), { grp: true })}
+          {g !== "land" && <LedgerBox v={v} put={put} floor={g !== "house" && !whole(d)} />}</section>
         <section className="card col"><h2>가격과 면적</h2>
           {F("price", month ? "보증금" : v.deal === "jeonse" ? "전세 보증금" : "매매가격", inp("price", { n: "int", max: 8, unit: "만 원", ph: "예: 35000" }), { hint: won(d.price) })}
           {month && F("rent", "월세", inp("rent", { n: "int", max: 6, unit: "만 원", ph: "예: 80" }), { hint: won(d.rent) })}
@@ -104,5 +106,5 @@ export function ListingForm({ item, offices, reload }: { item?: Listing; offices
         {lack.length > 0 && <p className="note">아직 {lack.length}개를 더 확인해 주세요: {lack.map((x) => x.label).join(", ")}</p>}</>}
       {fail && <p className="note bad" role="alert">{fail}</p>}
       <button className="btn" disabled={busy}>{busy ? "저장하는 중" : lack.length ? "여기까지 저장하기" : "저장하기"}</button>
-    </form>{find && <AddressSearch onClose={() => setFind(false)} onPick={(a) => { put({ zip: a.zip, jibun: a.jibun, road: a.road, ...(a.name ? { name: a.name } : {}) }); setFind(false); }} />}</>;
+    </form>{find && <AddressSearch onClose={() => setFind(false)} onPick={(a) => { put({ zip: a.zip, bcode: a.bcode, jibun: a.jibun, road: a.road, ...(a.name ? { name: a.name } : {}) }); setFind(false); }} />}</>;
 }
