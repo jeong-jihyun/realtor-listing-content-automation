@@ -29,6 +29,7 @@ const BAN: [RegExp, string][] = [
 ];
 export const textOf = (t: Type, x: Blog | Short) => (t === "blog" ? [x.title, ...(x as Blog).parts.flatMap((p) => [p.h, p.p]), ...x.tags] : [x.title, ...(x as Short).scenes.flatMap((s) => [s.cap, s.say]), ...x.tags]).filter(Boolean).join("\n");
 export const banned = (s: string) => BAN.flatMap(([r, why]) => [...new Set(s.match(new RegExp(r.source, "g")) ?? [])].map((w) => ({ w, why })));
+const PRAISE = /쾌적|깔끔|편리|아늑|넉넉|널찍|우수|훌륭|탁월|매력적|수월/g;
 const nums = (s: string) => (s.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => String(Number(n.replace(/,/g, ""))));
 /** 매물 정보에 없는 숫자. 지어낸 사실을 찾는 데 씁니다 */
 export function strange(s: string, d: Data): string[] { const ok = new Set(nums(`${facts(d)} ${d.jibun ?? ""}`)); return [...new Set(nums(s.replace(/30초/g, "")))].filter((n) => !ok.has(n)); }
@@ -87,6 +88,7 @@ export function prompt(type: Type, tone: Tone, d: Data, fix: string[] = []): { s
 2. 숫자는 [매물 정보]에 있는 표기 그대로 쓴다. 평으로 바꾸거나 계산하거나 새로운 숫자를 만들지 않는다. 순서를 셀 때도 아라비아 숫자를 쓰지 않는다.
 3. 사진은 볼 수 없다. 사진에 무엇이 보이는지 쓰지 않는다.
 4. 최고, 최저가, 급매, 저렴, 역세권, 완벽, 무조건, 유일, 투자 가치, 놓치지 마세요 같은 과장, 단정, 재촉, 수익 표현을 쓰지 않는다.
+   쾌적, 깔끔, 편리, 아늑, 넉넉, 우수처럼 이 매물을 좋게 평가하는 말도 쓰지 않는다. '자랑할 점'은 적힌 사실만 옮기고 상태나 효과를 덧붙이지 않는다. (나쁜 예: "욕실을 새로 고쳐 깔끔해요" / 좋은 예: "욕실은 2025년에 새로 고쳤어요. 어디까지 고쳤는지 보러 오실 때 확인해 보세요.")
 5. 사람을 가리는 표현(나이, 성별, 국적, 가족 형태)을 쓰지 않는다.
 6. 맞춤법과 띄어쓰기를 지키고, 같은 말을 되풀이하지 않는다. 이모지, 별표, 마크다운, 번역투를 쓰지 않는다.
 7. 사무소 이름, 전화번호, 주소의 지번은 쓰지 않는다. 앱이 글 끝에 따로 붙인다.
@@ -98,7 +100,7 @@ export function prompt(type: Type, tone: Tone, d: Data, fix: string[] = []): { s
 - title: 지역, 매물 종류, 거래 형태가 드러나는 40자 안팎의 제목. 검색하는 사람이 쓸 말로 짓되 '3방'처럼 줄이지 말고 '방 3개'처럼 쓴다.
 - parts: 아래 ${plan(d).length}개 부분을 이 순서대로 쓴다. h는 짧은 소제목이고 첫 부분의 h만 빈 문자열이다.
 ${plan(d).map((x, n) => `  ${n + 1}) ${x}`).join("\n")}
-- 분량: p마다 ${Math.round(CHARS / plan(d).length / 10) * 10}자 안팎, 여섯 문장에서 여덟 문장. 모두 합쳐 ${CHARS}자 안팎이다. 짧게 끝내지 않는다.
+- 분량: p마다 ${Math.round((CHARS * 1.25) / plan(d).length / 10) * 10}자 안팎, 여덟 문장에서 열 문장. 모두 합쳐 ${CHARS}자를 넘긴다. 짧게 끝내지 않는다.
 - p 안에서는 두세 문장마다 빈 줄을 넣어 문단을 나눈다. 한 문장마다 줄을 바꾸지 않는다.
 - 분량을 채우려고 이 매물의 사실을 지어내지 않는다. 대신 그 정보가 무엇을 뜻하는지, 보러 가서 어떻게 확인하면 좋은지를 일반 안내로 풀어 쓴다. 일반 안내는 이 매물이 그렇다는 말로 들리지 않게 쓴다.
 - 앞에서 쓴 정보를 뒤에서 그대로 되풀이하지 않는다. '확인됩니다', '나와 있어요' 같은 남의 말 전하는 투를 쓰지 않는다.
@@ -114,8 +116,9 @@ ${plan(d).map((x, n) => `  ${n + 1}) ${x}`).join("\n")}
 }
 /** AI가 쓴 글에서 다시 쓰게 할 문제 */
 export function faults(type: Type, x: Blog | Short, d: Data): string[] {
-  const s = textOf(type, x), out = banned(s).map((b) => `"${b.w}" 표현을 빼라`), n = strange(s, d), len = type === "blog" ? (x as Blog).parts.reduce((a, p) => a + p.p.length, 0) : (x as Short).scenes.reduce((a, c) => a + c.say.length, 0);
+  const s = textOf(type, x), out = banned(s).map((b) => `"${b.w}" 표현을 빼라`), n = strange(s, d), nice = [...new Set(s.match(PRAISE) ?? [])], len = type === "blog" ? (x as Blog).parts.reduce((a, p) => a + p.p.length, 0) : (x as Short).scenes.reduce((a, c) => a + c.say.length, 0);
   if (n.length) out.push(`매물 정보에 없는 숫자 ${n.join(", ")}을 빼라`);
+  if (nice.length) out.push(`근거 없이 좋게 평가하는 말(${nice.join(", ")})을 빼고 사실만 적어라`);
   if (type === "blog" && len < CHARS * 0.7) out.push(`본문이 ${len}자로 짧다. ${CHARS}자 안팎으로 늘려라`);
   if (type === "blog" && len > CHARS * 1.4) out.push(`본문이 ${len}자로 길다. ${CHARS}자 안팎으로 줄여라`);
   if (type === "short" && len > SECONDS * 6.5) out.push(`say가 모두 ${len}자로 길다. 180자 안으로 줄여라`);
