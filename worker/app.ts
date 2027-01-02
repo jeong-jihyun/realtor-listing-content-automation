@@ -287,12 +287,3 @@ app.put("/listings/:id/drafts/:type{blog|short}", async (c) => {
   if (!n) return c.json({ error: "다른 창에서 글이 바뀌었어요. 화면을 새로 열어 주세요." }, 409);
   return c.json(toDraft((await s.d.all<any>(`select ${DCOLS} from drafts where listing_id = ? and type = ?`, s.id, type))[0]));
 });
-// 임시: 진짜 AI로 쓴 글을 확인하는 곳. 확인이 끝나면 지웁니다
-app.get("/ai-check", async (c) => {
-  if (await sha(c.req.query("k") ?? "") !== "cc95bb2cf8cdc52c6da8978c893b6d6a0a91310fb7e19e2da6ed6ddb3f0bc5c5") return c.json({ error: "없는 주소입니다." }, 404);
-  if (!c.req.query("go")) return c.html(`<meta charset=utf8><body style="font:13px sans-serif;white-space:pre-wrap"><script>for(const q of (new URLSearchParams(location.search).get("qs")||"").split("|")){const e=document.body.appendChild(document.createElement("div"));e.textContent=q+" ...";fetch(location.pathname+"?go=1&k="+new URLSearchParams(location.search).get("k")+"&"+q.replaceAll(",","&")).then(r=>r.text()).then(t=>{e.textContent="DONE "+q+" "+t})}</script>`);
-  if (c.req.query("list")) { const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": c.env.GEMINI_API_KEY ?? "" } }).then((r) => r.json<any>()); return c.json((r.models ?? []).filter((m: any) => m.supportedGenerationMethods?.includes("generateContent")).map((m: any) => m.name.replace("models/", ""))); }
-  const type = c.req.query("t") === "short" ? "short" : "blog", kind = c.req.query("n") ?? "a", d = cleanL({ kind: "apt", deal: "month", office: "o", name: "가상하늘아파트", jibun: "서울 마포구 망원동 1-1", floor: "7", total: "15", price: "35000", rent: "80", area: "59.94", ledger: "ok", approved: "2018-05-21", rooms: "3", baths: "1", move: "now", parkBy: "home", park: "1.1", dir: "남", dirBase: "거실", fee: "flat", feeWon: "7", point: "망원역 걸어서 7분, 2025년에 욕실을 새로 고침", ...(kind === "b" ? { kind: "land", deal: "sale", jibun: "경기 양평군 서종면 문호리 산 1", area: "661", jimok: "대", name: "", point: "" } : {}) });
-  const at = Date.now(), tone = toneOf(c.req.query("tone"));
-  try { const x = prune(type, cleanDraft(type, tidy(await write(c.env.GEMINI_API_KEY, prompt(type, tone, d))), [])!, d); return c.json({ ms: Date.now() - at, bad: faults(type, x, d, tone), len: type === "blog" ? (x as Blog).parts.reduce((a, p) => a + p.p.length, 0) : 0, x: c.req.query("brief") ? (x as Blog).parts[3]?.p : x }); } catch (e) { return c.json({ ms: Date.now() - at, why: e instanceof SourceError ? e.why : "other" }); }
-});
