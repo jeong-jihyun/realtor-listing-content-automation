@@ -8,6 +8,8 @@ import type { Listing } from "../shared/listing.ts";
 import type { Photo as Pic } from "../shared/photo.ts";
 import { PhotoReview } from "./photos";
 import { Forget, ListingForm, ListingView, Listings } from "./listings";
+import { Make, MakeList } from "./make";
+import type { Draft, Type } from "../shared/draft.ts";
 import { OfficeForm, Offices } from "./offices";
 import { A, Icon, Logo, Photo, Toast, Top, go, toast, usePath } from "./ui";
 
@@ -29,8 +31,8 @@ const Soon = ({ title, photo, step, text }: { title: string; photo: string; step
 const WANT = "mh_want";
 const want = { set: (p: string) => { try { sessionStorage.setItem(WANT, p); } catch { /* 못 쓰면 홈으로 갑니다 */ } }, take: () => { try { const p = sessionStorage.getItem(WANT); sessionStorage.removeItem(WANT); return p; } catch { return null; } } };
 function App() {
-  const path = usePath(), [me, setMe] = useState<Me | null>(null), [offices, setOffices] = useState<Office[] | null>(null), [items, setItems] = useState<Listing[]>([]), [pics, setPics] = useState<Pic[]>([]), [fail, setFail] = useState("");
-  const reload = useCallback(async () => { const [o, l, p] = await Promise.all([api<Office[]>("/offices"), api<Listing[]>("/listings"), api<Pic[]>("/photos")]); setOffices(o); setItems(l); setPics(p); }, []);
+  const path = usePath(), [me, setMe] = useState<Me | null>(null), [offices, setOffices] = useState<Office[] | null>(null), [items, setItems] = useState<Listing[]>([]), [pics, setPics] = useState<Pic[]>([]), [drafts, setDrafts] = useState<Draft[]>([]), [fail, setFail] = useState("");
+  const reload = useCallback(async () => { const [o, l, p, d] = await Promise.all([api<Office[]>("/offices"), api<Listing[]>("/listings"), api<Pic[]>("/photos"), api<Draft[]>("/drafts")]); setDrafts(d); setOffices(o); setItems(l); setPics(p); }, []);
   const start = useCallback(async () => {
     setFail("");
     try { const m = await api<Me>("/me"); if (m.user) await reload(); setMe(m); } catch (e) { setFail((e as ApiError).message); }
@@ -43,8 +45,8 @@ function App() {
   if (fail) return <main><Top title="열지 못했어요" /><div className="col" style={{ maxWidth: 420 }}><p>{fail}</p><button className="btn" onClick={start}>다시 열기</button></div></main>;
   if (!me) return <main aria-busy="true" />;
   if (!me.user) return <Login ready={me.ready} />;
-  const list = offices ?? [], id = /^\/settings\/offices\/([\w-]+)$/.exec(path)?.[1], one = list.find((o) => o.id === id), lid = /^\/listings\/([\w-]+)(\/edit)?$/.exec(path), item = items.find((x) => x.id === lid?.[1]), pid = /^\/listings\/[\w-]+\/photos\/([\w-]+)$/.exec(path)?.[1], pic = pics.find((x) => x.id === pid), act = path === "/" ? "/" : `/${path.split("/")[1]}`;
-  async function out() { try { await api("/auth/logout", "POST", {}); Forget(); go("/", true); setOffices(null); setItems([]); setPics([]); setMe({ ...me!, user: null }); } catch (e) { toast((e as Error).message); } }
+  const list = offices ?? [], id = /^\/settings\/offices\/([\w-]+)$/.exec(path)?.[1], one = list.find((o) => o.id === id), lid = /^\/listings\/([\w-]+)(\/edit)?$/.exec(path), item = items.find((x) => x.id === lid?.[1]), pid = /^\/listings\/[\w-]+\/photos\/([\w-]+)$/.exec(path)?.[1], pic = pics.find((x) => x.id === pid), mk = /^\/make\/([\w-]+)\/(blog|short)$/.exec(path), mi = items.find((x) => x.id === mk?.[1]), act = path === "/" ? "/" : `/${path.split("/")[1]}`;
+  async function out() { try { await api("/auth/logout", "POST", {}); Forget(); go("/", true); setOffices(null); setItems([]); setPics([]); setDrafts([]); setMe({ ...me!, user: null }); } catch (e) { toast((e as Error).message); } }
   return <>
     <header><Logo /><nav aria-label="주요 메뉴">{NAV.map(([to, t, n]) => <A key={to} to={to} aria-current={to === act ? "page" : undefined}><Icon n={n} /><span>{t}</span></A>)}</nav></header>
     <main>{path === "/" ? <Home n={list.length} m={items.length} />
@@ -53,7 +55,8 @@ function App() {
       : lid?.[1] === "new" ? <ListingForm key="new" offices={list} reload={reload} />
       : item && lid?.[2] ? <ListingForm key={item.id} item={item} offices={list} reload={reload} />
       : item ? <ListingView item={item} pics={pics.filter((x) => x.listing_id === item.id)} office={list.find((o) => o.id === item.data.office)} reload={reload} />
-      : path === "/make" ? <Soon title="콘텐츠 제작" photo="seongsu-a" step="4단계" text="확인된 매물 정보와 사진으로 블로그 글과 숏폼 대본을 만듭니다." />
+      : path === "/make" ? <MakeList list={items} pics={pics} drafts={drafts} />
+      : mk && mi ? <Make key={path} item={mi} type={mk[2] as Type} office={list.find((o) => o.id === mi.data.office)} pics={pics.filter((x) => x.listing_id === mi.id)} draft={drafts.find((x) => x.listing_id === mi.id && x.type === mk[2])} put={(d) => setDrafts((l) => [...l.filter((x) => x.id !== d.id), d])} />
       : path === "/approvals" ? <Soon title="승인" photo="eunpyeong-a" step="5단계" text="중개사에게 링크를 보내 승인이나 수정 요청을 받습니다." />
       : id === "new" ? <OfficeForm key="new" list={list} reload={reload} />
       : one ? <OfficeForm key={one.id} office={one} reload={reload} />

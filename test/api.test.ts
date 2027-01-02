@@ -7,6 +7,7 @@ import { check, clean, fullAddr } from "../shared/office.ts";
 import { cleanMasks, cleanMeta, hasExif, strip } from "../shared/photo.ts";
 import { isArea, looksReg, match, names, split, toBroker } from "../shared/broker.ts";
 import { clean as cleanL, lacks, lines, won } from "../shared/listing.ts";
+import { banned, caption, checks, cleanDraft, facts, paste, place, prompt, script, strange, timing } from "../shared/draft.ts";
 import { caret, tel } from "../shared/tel.ts";
 
 const O = "https://app.test", good = { name: "망원하늘 공인중개사사무소", rep: "김하늘", reg: "11440-2024-00001", tel: "02-555-0142", addr: "서울 마포구 망원동 1-1" };
@@ -170,4 +171,49 @@ test("새 로그인 키는 모양이 맞을 때만 쓰고, 옛 키를 지워도 
   assert.equal((await get({ GOOGLE_LOGIN_SECRET: good })).newSecret, true);
   assert.deepEqual(await get({ GOOGLE_LOGIN_SECRET: good, GOOGLE_CLIENT_SECRET: undefined }), { ready: true, missing: [], secretShape: true, newSecret: true, user: null });
   const bad = await get({ GOOGLE_LOGIN_SECRET: "****abcd" }); assert.equal(bad.newSecret, false); assert.equal(bad.ready, true);
+});
+const full = cleanL({ kind: "apt", deal: "month", office: "o9", name: "하늘아파트", jibun: "서울 마포구 망원동 123-45", road: "서울 마포구 월드컵로 99", dong: "101", ho: "777", floor: "7", total: "15", price: "35000", rent: "80", area: "59.94", ledger: "ok", approved: "2018-05-21", rooms: "3", baths: "1", move: "now", parkBy: "home", park: "1.1", dir: "남", dirBase: "거실", fee: "flat", feeWon: "7", src: "현장에서 확인", checked: "2027-01-01", point: "망원역 걸어서 7분", memo: "비밀메모 010-9999-8888" });
+const office = { id: "o9", ...good, reg: "11440-2024-00099", zip: "", addr2: "", memo: "" } as any;
+test("AI에는 지번, 호수, 도로명, 메모, 사무소 정보를 보내지 않는다", () => {
+  assert.deepEqual(lacks(full), []); const p = prompt("blog", "talk", full), s = p.user + p.system;
+  for (const x of ["123-45", "777", "월드컵로", "비밀메모", "010-9999", "망원하늘", "0142"]) assert.ok(!s.includes(x), x);
+  for (const x of ["마포구 망원동", "하늘아파트", "59.94㎡", "3억 5,000만 원", "망원역 걸어서 7분"]) assert.ok(s.includes(x), x);
+  assert.ok(!facts(cleanL({ ...full, hideFloor: "1", band: "중" })).includes("7층"));
+});
+test("부풀린 표현과 없는 숫자를 찾는다", () => {
+  assert.deepEqual(banned("최고층 15층").length, 0); assert.equal(banned("역세권 급매, 최고의 집").length, 3);
+  assert.deepEqual(strange("보증금 3억 5,000만 원, 월세 80만 원, 전용 59.94㎡, 7층, 2018년 5월 21일", full), []); assert.deepEqual(strange("18평, 도보 7분, 1.1대", full), ["18"]);
+});
+test("대본 시간은 늘 30초이고 사진은 빠짐없이 들어간다", () => {
+  for (const n of [1, 5, 8]) assert.equal(timing(Array.from({ length: n }, (_, i) => ({ pic: "", sec: 0, cap: "a", say: "가".repeat(i * 7) }))).reduce((a, s) => a + s.sec, 0), 30);
+  const b = { title: "t", tags: [], parts: Array.from({ length: 6 }, () => ({ h: "h", p: "p", pics: [] })) };
+  for (const n of [1, 5, 6, 7, 20]) { const ids = Array.from({ length: n }, (_, i) => `p${i}`); assert.deepEqual((place("blog", b, ids) as any).parts.flatMap((p: any) => p.pics), ids); }
+});
+test("초안을 만들고 고치고, 정보가 바뀌면 알려 준다", async () => {
+  await login().then((r) => { cookie = /mh_s=[^;]+/.exec(r.headers.get("set-cookie")!)![0]; });
+  const o = await (await call("/offices", { method: "POST", body: office })).json() as any, data = { ...full, office: o.id }, l = await (await call("/listings", { method: "POST", body: data })).json() as any, url = `/listings/${l.id}/drafts/blog`;
+  assert.equal((await call(url, { method: "POST", body: {} })).status, 409); // 사진 없음
+  lite.exec(`insert into photos values ('ph1','${l.id}',1,10,10,'[]',1,1,1,1),('ph2','${l.id}',2,10,10,'[]',0,1,1,1)`);
+  assert.equal((await call(url, { method: "POST", body: {} })).status, 409); // 확인 안 한 사진
+  lite.exec("update photos set checked = 1"); const was = globalThis.fetch, e2 = { ...env, GEMINI_API_KEY: "k" };
+  assert.equal((await call(url, { method: "POST", body: {} })).status, 503); // 키 없음
+  const long = "이 집은 거실 기준 남향입니다. ".repeat(30), ans = (p: string) => ({ title: "망원동 아파트 월세", parts: Array.from({ length: 6 }, (_, i) => ({ h: i ? "소제목" : "", p })), tags: ["#망원동 아파트", "월세"] });
+  const sent: any[] = [], reply = (...list: [number, any][]) => { globalThis.fetch = (async (_: any, i: any) => { sent.push([String(_), JSON.parse(i.body), i.headers]); const [st, x] = list.shift()!; return Response.json(st === 200 ? { candidates: [{ content: { parts: [{ text: JSON.stringify(x) }] } }] } : x, { status: st }); }) as any; };
+  reply([200, ans(`역세권 ${long}`)], [200, ans(long)]); const r = await call(url, { method: "POST", body: { tone: "info" }, env: e2 }); assert.equal(r.status, 201); const d = await r.json() as any;
+  assert.equal(sent.length, 2); assert.match(sent[1][1].contents[0].parts[0].text, /"역세권" 표현을 빼라/); assert.ok(!sent[0][0].includes("key=")); assert.equal(sent[0][2]["x-goog-api-key"], "k");
+  assert.deepEqual([d.tone, d.ver, d.data.tags, d.data.parts.flatMap((p: any) => p.pics)], ["info", 1, ["망원동아파트", "월세"], ["ph1", "ph2"]]);
+  const all = (x: any, v = data) => checks(x, cleanL(v), { ...office, id: o.id }).filter((k) => !k.ok).map((k) => k.t.slice(0, 6)); assert.deepEqual(all(d), []);
+  reply([429, {}], [200, ans(long)]); assert.equal((await call(url, { method: "POST", body: {}, env: e2 })).status, 201); assert.match(sent.at(-1)[0], /flash-lite/);
+  reply([429, {}], [429, {}]); assert.match((await (await call(url, { method: "POST", body: {}, env: e2 })).json() as any).error, /횟수/);
+  reply([400, { error: { details: [{ reason: "API_KEY_INVALID" }] } }]); assert.match((await (await call(url, { method: "POST", body: {}, env: e2 })).json() as any).error, /통하지/); globalThis.fetch = was;
+  d.data.title = "고친 제목"; d.data.parts[0].pics = ["ph2", "nope"]; assert.equal((await call(url, { method: "PUT", body: { data: d.data, ver: 1 } })).status, 409);
+  const u = await (await call(url, { method: "PUT", body: { data: d.data, ver: 2 } })).json() as any; assert.deepEqual([u.data.title, u.ver, u.data.parts[0].pics], ["고친 제목", 3, ["ph2"]]);
+  const now = { ...data, rent: "85" }; await call(`/listings/${l.id}`, { method: "PUT", body: now }); assert.deepEqual(all(u, now), ["글을 만든 "]);
+  const fit = await (await call(url, { method: "PUT", body: { data: u.data, ver: 3, fit: true } })).json() as any; assert.deepEqual(all(fit, now), []);
+  const out = paste(fit.data, cleanL(now), office, ["ph1", "ph2"]); assert.match(out.text, /등록번호: 11440-2024-00099/); assert.equal(out.html.split("[사진 1]").length, 2); assert.ok(!out.html.includes("[사진 2]")); assert.ok(!out.text.includes("777"));
+  assert.equal((await call(`/listings/${l.id}`, { method: "DELETE", env: { ...env, FILES: () => lite2(new DatabaseSync(":memory:")) } })).status, 200); assert.equal((await (await call("/drafts")).json() as any).length, 0);
+});
+test("붙여넣을 글에 태그를 심을 수 없고, 숏폼 설명에도 표시사항이 들어간다", () => {
+  const b = cleanDraft("blog", { title: "t", parts: [{ h: "<img src=x>", p: "<script>1</script>", pics: [] }], tags: [] }, []) as any; assert.ok(!/<script|<img/.test(paste(b, full, office, []).html));
+  const s = cleanDraft("short", { title: "영상", scenes: [{ cap: "가", say: "나", pic: "p" }], tags: ["월세"] }, ["p"]) as any; assert.match(script(s, ["p"]), /0~30초\) · 사진 1/); assert.match(caption(s, full, office), /등록번호.*[\s\S]*#월세/); assert.equal(cleanDraft("short", {}, []), null);
 });

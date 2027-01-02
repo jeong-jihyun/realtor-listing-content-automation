@@ -1,13 +1,15 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { check, clean, regKey, type Office } from "../shared/office.ts";
-import { clean as cleanL, wrong, type Listing } from "../shared/listing.ts";
+import { clean as cleanL, lacks, wrong, type Listing } from "../shared/listing.ts";
 import { PAGE, isArea, looksReg, names, toBroker, type Broker } from "../shared/broker.ts";
 import { LIMIT, MAX, cleanMeta, hasExif, isJpeg, type Photo } from "../shared/photo.ts";
+import { cleanDraft, faults, place, prompt, stamp, type Blog, type Draft, type Short, type Tone, type Type } from "../shared/draft.ts";
+import { write } from "./gemini.ts";
 import { SourceError, ask, type Why } from "./brokers.ts";
 import type { Store } from "./store.ts";
 
-export type Env = { DB: Store; FILES?: (listing: string) => Store; GOOGLE_CLIENT_ID?: string; GOOGLE_LOGIN_SECRET?: string; GOOGLE_CLIENT_SECRET?: string; ADMIN_EMAILS?: string; DATA_GO_KR_KEY?: string };
+export type Env = { DB: Store; FILES?: (listing: string) => Store; GOOGLE_CLIENT_ID?: string; GOOGLE_LOGIN_SECRET?: string; GOOGLE_CLIENT_SECRET?: string; ADMIN_EMAILS?: string; DATA_GO_KR_KEY?: string; GEMINI_API_KEY?: string };
 type User = { id: string; name: string; email: string };
 type App = { Bindings: Env; Variables: { user: User } };
 type C = Context<App>;
@@ -23,6 +25,8 @@ const TABLES = [
   // 매물 항목은 종류마다 달라 data 한 칸에 JSON으로 둡니다. 모양은 shared/listing.ts가 지킵니다
   "create table if not exists listings (id text primary key, office_id text not null, data text not null, created_by text not null, created_at integer not null, updated_at integer not null)",
   "create table if not exists photos (id text primary key, listing_id text not null, pos integer not null, w integer not null, h integer not null, masks text not null, checked integer not null, v integer not null, size integer not null, created_at integer not null)",
+  // 블로그 글과 숏폼 대본. 매물마다 종류별로 하나씩이고, 모양은 shared/draft.ts가 지킵니다
+  "create table if not exists drafts (id text primary key, listing_id text not null, type text not null, tone text not null, data text not null, base text not null, ver integer not null, updated_at integer not null, unique (listing_id, type))",
   "create index if not exists photos_listing on photos (listing_id, pos)",
 ];
 // 이미 만들어진 표에 나중에 더한 칸. 지우지 말고 아래에 이어 적으세요
@@ -184,7 +188,7 @@ app.put("/listings/:id", async (c) => {
 });
 app.delete("/listings/:id", async (c) => {
   const id = c.req.param("id"), d = await db(c), n = (await d.all("select 1 from photos where listing_id = ? limit 1", id)).length;
-  await d.run(["delete from photos where listing_id = ?", id], ["delete from listings where id = ?", id]);
+  await d.run(["delete from photos where listing_id = ?", id], ["delete from drafts where listing_id = ?", id], ["delete from listings where id = ?", id]);
   if (n) await (await files(c, id)).run(["delete from files"]);
   return c.json({ ok: true });
 });
@@ -239,4 +243,53 @@ app.delete("/photos/:pid", async (c) => {
   const p = await find(c); if (!p) return c.json({ ok: true });
   await (await db(c)).run(["delete from photos where id = ?", p.id]); await (await files(c, p.listing_id)).run(["delete from files where key in (?, ?)", `${p.id}/o`, `${p.id}/m`]);
   return c.json({ ok: true });
+});
+
+// 블로그 글과 숏폼 대본
+const AI: Record<Why, string> = { nokey: "글을 쓸 AI 키가 아직 연결되지 않았어요. Cloudflare에 GEMINI_API_KEY를 넣어 주세요.", key: "AI 키가 통하지 않아요. Cloudflare에 넣은 GEMINI_API_KEY를 확인해 주세요.", limit: "오늘 무료로 쓸 수 있는 AI 횟수를 다 썼어요. 조금 뒤나 내일 다시 해 주세요.", down: "AI가 지금 답하지 않아요. 조금 뒤 다시 해 주세요." };
+const DCOLS = "id, listing_id, type, tone, data, base, ver, updated_at";
+const toDraft = (r: Omit<Draft, "data"> & { data: string }): Draft => ({ ...r, data: JSON.parse(r.data) });
+const toneOf = (x: unknown): Tone => (x === "info" ? "info" : "talk");
+app.use("/drafts", need);
+app.get("/drafts", async (c) => c.json((await (await db(c)).all<any>(`select ${DCOLS} from drafts`)).map(toDraft)));
+/** 매물, 사무소, 확인을 마친 사진을 한 번에 읽습니다 */
+async function source(c: C) {
+  const d = await db(c), id = c.req.param("id") ?? "", [l] = await d.all<{ data: string }>("select data from listings where id = ?", id); if (!l) return null;
+  const data = cleanL(JSON.parse(l.data)), [o] = await d.all<Office>(`select ${COLS} from offices where id = ?`, data.office ?? ""), ps = await d.all<{ id: string; checked: number }>("select id, checked from photos where listing_id = ? order by pos, created_at", id);
+  return { d, id, data, o, ids: ps.filter((p) => p.checked).map((p) => p.id), left: ps.filter((p) => !p.checked).length };
+}
+app.post("/listings/:id/drafts/:type{blog|short}", async (c) => {
+  const s = await source(c), type = c.req.param("type") as Type, tone = toneOf(((await body(c)) as { tone?: unknown } | null)?.tone);
+  if (!s) return c.json({ error: "이미 지워진 매물입니다." }, 404);
+  if (!s.o || lacks(s.data).length) return c.json({ error: "매물 정보를 모두 채운 뒤에 만들 수 있어요." }, 409);
+  if (!s.ids.length || s.left) return c.json({ error: "사진을 모두 확인한 뒤에 만들 수 있어요." }, 409);
+  let best: Blog | Short | null = null, bad: string[] = [];
+  try {
+    // 규칙에 어긋나면 고칠 점을 알려 주고 한 번만 다시 씁니다
+    for (let i = 0; i < 2; i++) {
+      const x = cleanDraft(type, await write(c.env.GEMINI_API_KEY, prompt(type, tone, s.data, bad)), []), f = x && faults(type, x, s.data);
+      if (x && f && (!best || f.length <= bad.length)) { best = x; bad = f; } else if (!x) console.error("[ai] shape");
+      if (best && !bad.length) break;
+    }
+  } catch (e) { if (!best) { const why = e instanceof SourceError ? e.why : "down"; console.error(`[ai] ${why}`); return c.json({ error: AI[why] }, 503); } }
+  if (!best) return c.json({ error: AI.down }, 503);
+  const now = Date.now(), x = place(type, best, s.ids), base = stamp(s.data, s.o);
+  await s.d.run(["insert into drafts (id, listing_id, type, tone, data, base, ver, updated_at) select ?, id, ?, ?, ?, ?, 1, ? from listings where id = ? on conflict (listing_id, type) do update set tone = excluded.tone, data = excluded.data, base = excluded.base, ver = ver + 1, updated_at = excluded.updated_at", crypto.randomUUID(), type, tone, JSON.stringify(x), base, now, s.id]);
+  const [r] = await s.d.all<any>(`select ${DCOLS} from drafts where listing_id = ? and type = ?`, s.id, type);
+  return r ? c.json(toDraft(r), 201) : c.json({ error: "이미 지워진 매물입니다." }, 404);
+});
+// fit: 바뀐 매물 정보에 글을 맞췄다고 사용자가 확인한 경우
+app.put("/listings/:id/drafts/:type{blog|short}", async (c) => {
+  const s = await source(c), type = c.req.param("type") as Type, b = (await body(c)) as { data?: unknown; ver?: unknown; fit?: unknown } | null; if (!s) return c.json({ error: "이미 지워진 매물입니다." }, 404);
+  const x = cleanDraft(type, b?.data, s.ids); if (!x) return c.json({ error: "제목과 내용을 적어 주세요." }, 422);
+  const n = await s.d.run(["update drafts set data = ?, base = case when ? then ? else base end, ver = ver + 1, updated_at = ? where listing_id = ? and type = ? and ver = ?", JSON.stringify(x), b?.fit === true ? 1 : 0, stamp(s.data, s.o), Date.now(), s.id, type, Number(b?.ver) || 0]);
+  if (!n) return c.json({ error: "다른 창에서 글이 바뀌었어요. 화면을 새로 열어 주세요." }, 409);
+  return c.json(toDraft((await s.d.all<any>(`select ${DCOLS} from drafts where listing_id = ? and type = ?`, s.id, type))[0]));
+});
+// 임시: 진짜 AI로 쓴 글을 확인하는 곳. 확인이 끝나면 지웁니다
+app.get("/ai-check", async (c) => {
+  if (await sha(c.req.query("k") ?? "") !== "cc95bb2cf8cdc52c6da8978c893b6d6a0a91310fb7e19e2da6ed6ddb3f0bc5c5") return c.json({ error: "없는 주소입니다." }, 404);
+  const type = c.req.query("t") === "short" ? "short" : "blog", kind = c.req.query("n") ?? "a", d = cleanL({ kind: "apt", deal: "month", office: "o", name: "가상하늘아파트", jibun: "서울 마포구 망원동 1-1", floor: "7", total: "15", price: "35000", rent: "80", area: "59.94", ledger: "ok", approved: "2018-05-21", rooms: "3", baths: "1", move: "now", parkBy: "home", park: "1.1", dir: "남", dirBase: "거실", fee: "flat", feeWon: "7", point: "망원역 걸어서 7분, 2025년에 욕실을 새로 고침", ...(kind === "b" ? { kind: "land", deal: "sale", jibun: "경기 양평군 서종면 문호리 산 1", area: "661", jimok: "대", name: "", point: "" } : {}) });
+  const at = Date.now();
+  try { const x = cleanDraft(type, await write(c.env.GEMINI_API_KEY, prompt(type, toneOf(c.req.query("tone")), d)), []); return c.json({ ms: Date.now() - at, bad: x && faults(type, x, d), len: x && JSON.stringify(x).length, x }); } catch (e) { return c.json({ ms: Date.now() - at, why: e instanceof SourceError ? e.why : "other" }); }
 });
