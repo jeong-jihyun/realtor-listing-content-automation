@@ -203,8 +203,8 @@ test("초안을 만들고 고치고, 정보가 바뀌면 알려 준다", async (
   assert.equal(sent.length, 2); assert.match(sent[1][1].contents[0].parts[0].text, /"역세권" 표현을 빼라/); assert.ok(!sent[0][0].includes("key=")); assert.equal(sent[0][2]["x-goog-api-key"], "k");
   assert.deepEqual([d.tone, d.ver, d.data.tags, d.data.parts.flatMap((p: any) => p.pics)], ["info", 1, ["망원동아파트", "월세"], ["ph1", "ph2"]]);
   const all = (x: any, v = data) => checks(x, cleanL(v), { ...office, id: o.id }).filter((k) => !k.ok).map((k) => k.t.slice(0, 6)); assert.deepEqual(all(d), []);
-  reply([429, {}], [200, ans(long)]); assert.equal((await call(url, { method: "POST", body: {}, env: e2 })).status, 201); assert.match(sent.at(-1)[0], /flash-lite/);
-  reply([429, {}], [429, {}]); assert.match((await (await call(url, { method: "POST", body: {}, env: e2 })).json() as any).error, /횟수/);
+  reply([503, {}], [429, {}], [200, ans(long)]); assert.equal((await call(url, { method: "POST", body: {}, env: e2 })).status, 201); assert.match(sent.at(-1)[0], /flash-lite/);
+  reply([429, {}], [503, {}], [429, {}]); assert.match((await (await call(url, { method: "POST", body: {}, env: e2 })).json() as any).error, /횟수/);
   reply([400, { error: { details: [{ reason: "API_KEY_INVALID" }] } }]); assert.match((await (await call(url, { method: "POST", body: {}, env: e2 })).json() as any).error, /통하지/); globalThis.fetch = was;
   d.data.title = "고친 제목"; d.data.parts[0].pics = ["ph2", "nope"]; assert.equal((await call(url, { method: "PUT", body: { data: d.data, ver: 1 } })).status, 409);
   const u = await (await call(url, { method: "PUT", body: { data: d.data, ver: 2 } })).json() as any; assert.deepEqual([u.data.title, u.ver, u.data.parts[0].pics], ["고친 제목", 3, ["ph2"]]);
