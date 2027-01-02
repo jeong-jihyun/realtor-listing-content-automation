@@ -6,6 +6,7 @@ import { PAGE, isArea, looksReg, names, toBroker, type Broker } from "../shared/
 import { LIMIT, MAX, cleanMeta, hasExif, isJpeg, type Photo } from "../shared/photo.ts";
 import { checks, cleanDraft, faults, mustText, order, paste, script, place, prompt, prune, stamp, tidy, type Blog, type Draft, type Short, type Tone, type Type } from "../shared/draft.ts";
 import { DAYS as OPEN, TRIES, key, stateOf, type Approval, type Doc, type Log } from "../shared/approval.ts";
+import { cleanUrl, type Post } from "../shared/post.ts";
 import { write } from "./gemini.ts";
 import { SourceError, ask, type Why } from "./brokers.ts";
 import type { Store } from "./store.ts";
@@ -31,6 +32,9 @@ const TABLES = [
   // 중개사 승인 요청과 그동안의 기록. 모양은 shared/approval.ts
   "create table if not exists approvals (id text primary key, listing_id text not null, type text not null, token text not null unique, code text not null, pass text not null, status text not null, key text not null, tries integer not null, until integer not null, by text not null, note text not null, seen integer not null, answered_at integer not null, created_at integer not null)",
   "create table if not exists logs (id text primary key, listing_id text not null, type text not null, at integer not null, act text not null, who text not null, note text not null, text text not null)",
+  // 거래가 끝난 매물과, 밖에 올린 글의 주소. 모양은 shared/post.ts
+  "create table if not exists closed (listing_id text primary key, at integer not null, by text not null)",
+  "create table if not exists posts (id text primary key, listing_id text not null, type text not null, url text not null, key text not null, posted_at integer not null, down_at integer not null, unique (listing_id, url))",
   "create index if not exists photos_listing on photos (listing_id, pos)",
 ];
 // 이미 만들어진 표에 나중에 더한 칸. 지우지 말고 아래에 이어 적으세요
@@ -171,7 +175,7 @@ app.get("/brokers", async (c) => {
 
 app.use("/listings/*", need);
 app.use("/listings", need);
-app.get("/listings", async (c) => c.json((await (await db(c)).all<{ id: string; data: string; updated_at: number }>("select id, data, updated_at from listings order by updated_at desc")).map((r): Listing => ({ ...r, data: cleanL(JSON.parse(r.data)) }))));
+app.get("/listings", async (c) => c.json((await (await db(c)).all<{ id: string; data: string; updated_at: number; done: number }>("select id, data, updated_at, coalesce((select at from closed where listing_id = listings.id), 0) done from listings order by updated_at desc")).map((r): Listing => ({ ...r, data: cleanL(JSON.parse(r.data)) }))));
 /** 저장할 값을 정리하고, 잘못이 있으면 알려 줄 내용을 함께 돌려줍니다 */
 async function take(c: C) {
   const data = cleanL(await body(c)), errors = wrong(data);
@@ -192,8 +196,17 @@ app.put("/listings/:id", async (c) => {
 });
 app.delete("/listings/:id", async (c) => {
   const id = c.req.param("id"), d = await db(c), n = (await d.all("select 1 from photos where listing_id = ? limit 1", id)).length;
-  await d.run(["delete from photos where listing_id = ?", id], ["delete from drafts where listing_id = ?", id], ["delete from approvals where listing_id = ?", id], ["delete from logs where listing_id = ?", id], ["delete from listings where id = ?", id]);
+  // 밖에 남은 글의 주소를 잃어버리지 않도록 먼저 내리게 합니다
+  const up = (await d.all("select 1 from posts where listing_id = ? and down_at = 0", id)).length; if (up) return c.json({ error: `아직 내리지 않은 글이 ${up}개 있어요. 블로그에서 내린 뒤 '내렸어요'를 누르고 지워 주세요.` }, 409);
+  await d.run(["delete from posts where listing_id = ?", id], ["delete from closed where listing_id = ?", id], ["delete from photos where listing_id = ?", id], ["delete from drafts where listing_id = ?", id], ["delete from approvals where listing_id = ?", id], ["delete from logs where listing_id = ?", id], ["delete from listings where id = ?", id]);
   if (n) await (await files(c, id)).run(["delete from files"]);
+  return c.json({ ok: true });
+});
+
+// 거래 완료. 기다리던 승인 링크를 닫고, 되돌릴 수 있습니다
+app.put("/listings/:id/done", async (c) => {
+  const id = c.req.param("id"), d = await db(c), on = ((await body(c)) as { done?: unknown } | null)?.done === true; if (!(await d.all("select 1 from listings where id = ?", id)).length) return c.json({ error: "이미 지워진 매물입니다." }, 404);
+  if (on) await d.run(["insert or ignore into closed (listing_id, at, by) values (?, ?, ?)", id, Date.now(), c.get("user").name], ["update approvals set status = 'off' where listing_id = ? and status = 'wait'", id]); else await d.run(["delete from closed where listing_id = ?", id]);
   return c.json({ ok: true });
 });
 
@@ -260,9 +273,10 @@ app.get("/drafts", async (c) => c.json((await (await db(c)).all<any>(`select ${D
 async function source(c: C, id = c.req.param("id") ?? "") {
   const d = await db(c), [l] = await d.all<{ data: string }>("select data from listings where id = ?", id); if (!l) return null;
   const data = cleanL(JSON.parse(l.data)), [o] = await d.all<Office>(`select ${COLS} from offices where id = ?`, data.office ?? ""), ps = await d.all<{ id: string; checked: number; v: number }>("select id, checked, v from photos where listing_id = ? order by pos, created_at", id);
-  return { d, id, data, o, ps, ids: ps.filter((p) => p.checked).map((p) => p.id), left: ps.filter((p) => !p.checked).length };
+  return { d, id, data, o, ps, done: (await d.all("select 1 from closed where listing_id = ?", id)).length > 0, ids: ps.filter((p) => p.checked).map((p) => p.id), left: ps.filter((p) => !p.checked).length };
 }
 type Source = NonNullable<Awaited<ReturnType<typeof source>>>;
+const DONE = { error: "거래가 끝난 매물이에요. 다시 광고하려면 매물 화면에서 거래 중으로 되돌려 주세요." };
 const HOLD = { error: "중개사가 보고 있는 글이라 고칠 수 없어요. 고치려면 승인 요청을 먼저 취소해 주세요." };
 const ACOLS = "id, listing_id, type, token, code, status, key, tries, until, by, note, seen, answered_at, created_at";
 const log = (id: string, type: Type, act: string, who: string, note = "", text = ""): [string, ...(string | number)[]] => ["insert into logs (id, listing_id, type, at, act, who, note, text) values (?, ?, ?, ?, ?, ?, ?, ?)", crypto.randomUUID(), id, type, Date.now(), act, who, note, text];
@@ -273,7 +287,7 @@ async function waiting(s: Source, type: Type) { const a = await lastOf(s, type);
 app.post("/listings/:id/drafts/:type{blog|short}", async (c) => {
   const s = await source(c), type = c.req.param("type") as Type, tone = toneOf(((await body(c)) as { tone?: unknown } | null)?.tone);
   if (!s) return c.json({ error: "이미 지워진 매물입니다." }, 404);
-  if (await waiting(s, type)) return c.json(HOLD, 409);
+  if (s.done) return c.json(DONE, 409); if (await waiting(s, type)) return c.json(HOLD, 409);
   if (!s.o || lacks(s.data).length) return c.json({ error: "매물 정보를 모두 채운 뒤에 만들 수 있어요." }, 409);
   if (!s.ids.length || s.left) return c.json({ error: "사진을 모두 확인한 뒤에 만들 수 있어요." }, 409);
   let best: Blog | Short | null = null, bad: string[] = [];
@@ -304,6 +318,37 @@ app.put("/listings/:id/drafts/:type{blog|short}", async (c) => {
   return c.json(toDraft((await s.d.all<any>(`select ${DCOLS} from drafts where listing_id = ? and type = ?`, s.id, type))[0]));
 });
 
+// 글만 지우기. 매물, 승인 기록, 올린 글의 주소는 남깁니다
+app.delete("/listings/:id/drafts/:type{blog|short}", async (c) => {
+  const s = await source(c), type = c.req.param("type") as Type; if (!s) return c.json({ error: "이미 지워진 매물입니다." }, 404);
+  if (!(await draftOf(s, type))) return c.json({ error: "이미 지워진 글이에요." }, 404);
+  await s.d.run(["delete from drafts where listing_id = ? and type = ?", s.id, type], ["update approvals set status = 'off' where listing_id = ? and type = ?", s.id, type], log(s.id, type, "글 지움", c.get("user").name));
+  return c.json({ ok: true });
+});
+// 밖에 올린 글
+const UCOLS = "id, listing_id, type, url, key, posted_at, down_at";
+const nowKey = async (s: Source, type: Type) => { const x = await draftOf(s, type), k = x && key(x, s.data, s.o, s.ps), a = await lastOf(s, type); return { k: k ?? "", ok: !!k && stateOf(a, k) === "ok" }; };
+app.use("/posts", need);
+app.use("/posts/*", need);
+app.get("/posts", async (c) => c.json(await (await db(c)).all<Post>(`select ${UCOLS} from posts order by posted_at desc, rowid desc`)));
+app.post("/listings/:id/drafts/:type{blog|short}/posts", async (c) => {
+  const s = await source(c), type = c.req.param("type") as Type, url = cleanUrl(((await body(c)) as { url?: unknown } | null)?.url); if (!s) return c.json({ error: "이미 지워진 매물입니다." }, 404);
+  if (!url) return c.json({ error: "올린 글의 주소를 그대로 붙여넣어 주세요. 예: https://blog.naver.com/아이디/글번호" }, 422);
+  if ((await s.d.all("select 1 from posts where listing_id = ? and url = ?", s.id, url)).length) return c.json({ error: "이미 적어 둔 주소예요." }, 409);
+  const id = crypto.randomUUID(), n = await nowKey(s, type);
+  // 승인받지 않은 글이 올라갔으면 key를 비워 '고쳐야 할 글'로 보이게 합니다
+  await s.d.run(["insert into posts (id, listing_id, type, url, key, posted_at, down_at) values (?, ?, ?, ?, ?, ?, 0)", id, s.id, type, url, n.ok ? n.k : "", Date.now()], log(s.id, type, "글 올림", c.get("user").name, url));
+  return c.json((await s.d.all<Post>(`select ${UCOLS} from posts where id = ?`, id))[0], 201);
+});
+app.put("/posts/:pid", async (c) => {
+  const d = await db(c), act = ((await body(c)) as { act?: unknown } | null)?.act, [p] = await d.all<Post>(`select ${UCOLS} from posts where id = ?`, c.req.param("pid")), s = p && await source(c, p.listing_id); if (!p || !s) return c.json({ error: "이미 지워진 주소예요." }, 404);
+  const say = (t: string) => log(s.id, p.type, t, c.get("user").name, p.url);
+  if (act === "down") await d.run(["update posts set down_at = ? where id = ?", Date.now(), p.id], say("글 내림")); else if (act === "up") await d.run(["update posts set down_at = 0 where id = ?", p.id], say("글 다시 올림"));
+  else if (act === "fixed") { const n = await nowKey(s, p.type); if (!n.ok) return c.json({ error: "앱의 글을 중개사에게 먼저 승인받아 주세요." }, 409); await d.run(["update posts set key = ? where id = ?", n.k, p.id], say("올린 글 고침")); } else return c.json({ error: "알 수 없는 요청입니다." }, 422);
+  return c.json((await d.all<Post>(`select ${UCOLS} from posts where id = ?`, p.id))[0]);
+});
+app.delete("/posts/:pid", async (c) => { await (await db(c)).run(["delete from posts where id = ?", c.req.param("pid")]); return c.json({ ok: true }); });
+
 // 승인 요청 (운영자)
 app.use("/approvals", need);
 app.use("/approvals/*", need);
@@ -313,6 +358,7 @@ app.get("/listings/:id/drafts/:type{blog|short}/log", async (c) => c.json(await 
 const four = () => { let n = 65536; while (n >= 60000) n = crypto.getRandomValues(new Uint16Array(1))[0]; return String(n % 10000).padStart(4, "0"); };
 app.post("/listings/:id/drafts/:type{blog|short}/ask", async (c) => {
   const s = await source(c), type = c.req.param("type") as Type; if (!s) return c.json({ error: "이미 지워진 매물입니다." }, 404);
+  if (s.done) return c.json(DONE, 409);
   const x = await draftOf(s, type); if (!x) return c.json({ error: "글을 먼저 만들어 주세요." }, 409);
   if (await waiting(s, type)) return c.json({ error: "이미 승인을 기다리고 있어요." }, 409);
   if (((await body(c)) as { ver?: unknown } | null)?.ver !== x.ver) return c.json({ error: "다른 창에서 글이 바뀌었어요. 화면을 새로 열어 주세요." }, 409);
@@ -335,7 +381,7 @@ async function guest(c: C) {
   const t = c.req.param("token") ?? "", d = await db(c), [a] = t.length > 30 ? await d.all<Row>(`select ${ACOLS}, pass from approvals where token = ?`, t) : [];
   if (!a || a.status === "off") return { shut: "gone" as const };
   if (a.until <= Date.now()) return { shut: "late" as const };
-  const s = await source(c, a.listing_id), x = s && await draftOf(s, a.type); if (!s || !x) return { shut: "gone" as const };
+  const s = await source(c, a.listing_id), x = s && await draftOf(s, a.type); if (!s || !x || s.done) return { shut: "gone" as const };
   const k = key(x, s.data, s.o, s.ps); if (a.key !== k) return { shut: "stale" as const };
   return { a, s, x, d, open: getCookie(c, PASS) === a.pass };
 }

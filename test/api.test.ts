@@ -9,6 +9,7 @@ import { isArea, looksReg, match, names, split, toBroker } from "../shared/broke
 import { clean as cleanL, lacks, lines, won } from "../shared/listing.ts";
 import { banned, caption, checks, cleanDraft, extra, facts, paste, place, prompt, prune, script, strange, timing } from "../shared/draft.ts";
 import { key, stateOf } from "../shared/approval.ts";
+import { cleanUrl, placeOf, postState } from "../shared/post.ts";
 import { caret, tel } from "../shared/tel.ts";
 
 const O = "https://app.test", good = { name: "망원하늘 공인중개사사무소", rep: "김하늘", reg: "11440-2024-00001", tel: "02-555-0142", addr: "서울 마포구 망원동 1-1" };
@@ -252,4 +253,28 @@ test("승인 링크: 번호 확인, 승인, 바뀌면 풀림, 잠금, 취소, �
   const h = await (await ask(d.ver + 1)).json() as any; lite.exec(`update approvals set until = 1 where id = '${h.id}'`); assert.equal(await now(), "late"); assert.equal((await P(h.token, "/open", { code: h.code })).status, 410);
   const logs = await (await call(`${url}/log`)).json() as any[]; assert.deepEqual(logs.filter((x) => x.text).map((x) => [x.act, x.who, x.note]), [["수정 요청", "이하늘", "관리비를 고쳐 주세요"], ["승인", "이하늘", ""]]); assert.match(logs.at(-2).text + logs.find((x) => x.act === "승인").text, /망원동 월세[\s\S]*등록번호/);
   assert.equal((await call("/approvals", { cookie: "" })).status, 401); await call(`/listings/${l.id}`, { method: "DELETE", env: e }); assert.equal((await (await call("/approvals")).json() as any[]).length, 0); assert.equal((lite.prepare("select count(*) n from logs").get() as any).n, 0);
+});
+test("올린 글 주소를 다듬고 웹 주소가 아니면 받지 않는다", () => {
+  assert.equal(cleanUrl(" blog.naver.com/abc/123 "), "https://blog.naver.com/abc/123"); assert.equal(cleanUrl("[네이버 블로그] 제목\nhttps://m.blog.naver.com/abc/1"), "https://m.blog.naver.com/abc/1");
+  for (const x of ["javascript:alert(1)", "안녕", "", null, "http://localhost/a", "https://u:p@a.com/", "data:text/html,a.b"]) assert.equal(cleanUrl(x), null, String(x));
+  assert.deepEqual(["https://blog.naver.com/a", "https://x.tistory.com/1", "https://youtu.be/a", "https://www.a.co.kr/b", "https://notnaver.com/"].map(placeOf), ["네이버", "티스토리", "유튜브", "a.co.kr", "notnaver.com"]);
+});
+test("글 지우기, 올린 글 고치기와 내리기, 거래 완료", async () => {
+  const o = await (await call("/offices", { method: "POST", body: { ...office, reg: "11440-2024-00066" } })).json() as any, data = { ...full, office: o.id }, l = await (await call("/listings", { method: "POST", body: data })).json() as any, url = `/listings/${l.id}/drafts/blog`, e = { ...env, FILES: () => lite2(new DatabaseSync(":memory:")) };
+  lite.exec(`insert into photos values ('qa','${l.id}',1,10,10,'[]',1,1,1,1)`); const body = { title: "망원동 월세", parts: [{ h: "", p: "거실 기준 남향입니다.", pics: ["qa"] }], tags: [] };
+  const seed = () => lite.prepare("insert into drafts values (?,?,?,?,?,?,1,1)").run(crypto.randomUUID(), l.id, "blog", "info", JSON.stringify(body), "old"), put = async (d: unknown, ver: number, fit = false) => (await (await call(url, { method: "PUT", body: { data: d, ver, fit } })).json() as any).ver;
+  const approve = async (ver: number) => { const a = await (await call(`${url}/ask`, { method: "POST", body: { ver } })).json() as any, ck = (await call(`/ok/${a.token}/open`, { method: "POST", body: { code: a.code }, cookie: "", env: e })).headers.get("set-cookie")!.split(";")[0]; assert.equal((await call(`/ok/${a.token}/answer`, { method: "POST", body: { ok: true, by: "김" }, cookie: ck, env: e })).status, 200); return a; };
+  const one = async () => { const g = async (p: string) => await (await call(p)).json() as any[], p = (await g("/posts"))[0], x = (await g("/drafts")).find((i) => i.listing_id === l.id), li = (await g("/listings")).find((i) => i.id === l.id); return postState(p, !!li.done, x && key(x, li.data, (await g("/offices")).find((i) => i.id === o.id), await g("/photos"))); }, act = (a: string, id: string) => call(`/posts/${id}`, { method: "PUT", body: { act: a } });
+  seed(); let v = await put(body, 1, true); await approve(v);
+  assert.equal((await call(`${url}/posts`, { method: "POST", body: { url: "javascript:1" } })).status, 422); const p = await (await call(`${url}/posts`, { method: "POST", body: { url: "blog.naver.com/a/1" } })).json() as any; assert.equal((await call(`${url}/posts`, { method: "POST", body: { url: "https://blog.naver.com/a/1" } })).status, 409);
+  assert.equal(await one(), "live"); v = await put({ ...body, title: "고침" }, v); assert.equal(await one(), "edit"); assert.equal((await act("fixed", p.id)).status, 409); await approve(v); assert.equal((await act("fixed", p.id)).status, 200); assert.equal(await one(), "live");
+  // 글을 지워도 주소와 승인 기록은 남고, 열려 있던 링크는 닫힘
+  v = await put(body, v); const w = await (await call(`${url}/ask`, { method: "POST", body: { ver: v } })).json() as any; assert.equal((await call(url, { method: "DELETE" })).status, 200); assert.equal((await call(url, { method: "DELETE" })).status, 404); assert.equal((await call(`/ok/${w.token}`, { cookie: "" })).status, 410); assert.equal(await one(), "live");
+  const logs = await (await call(`${url}/log`)).json() as any[]; assert.equal(logs[0].act, "글 지움"); assert.equal(logs.filter((x) => x.act === "승인" && x.text).length, 2);
+  seed(); v = await put(body, 1, true); const q = await (await call(`${url}/ask`, { method: "POST", body: { ver: v } })).json() as any;
+  assert.equal((await call(`/listings/${l.id}/done`, { method: "PUT", body: { done: true } })).status, 200); assert.equal(await one(), "take"); assert.equal((await call(`/ok/${q.token}`, { cookie: "" })).status, 410); assert.equal((await call(`${url}/ask`, { method: "POST", body: { ver: v } })).status, 409); assert.equal((await call(url, { method: "POST", body: {} })).status, 409);
+  assert.match((await (await call(`/listings/${l.id}`, { method: "DELETE", env: e })).json() as any).error, /내리지 않은 글이 1개/); await act("down", p.id); assert.equal(await one(), "down");
+  await call(`/listings/${l.id}/done`, { method: "PUT", body: { done: false } }); await act("up", p.id); assert.equal(await one(), "edit"); await act("down", p.id);
+  for (const x of ["/posts", `/posts/${p.id}`]) assert.equal((await call(x, { cookie: "", method: x === "/posts" ? "GET" : "DELETE" })).status, 401);
+  assert.equal((await call(`/listings/${l.id}`, { method: "DELETE", env: e })).status, 200); assert.equal((await (await call("/posts")).json() as any[]).length, 0);
 });

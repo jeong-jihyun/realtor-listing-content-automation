@@ -4,16 +4,33 @@ import { area, dealOf, kindOf, lacks, lines, priceText, titleOf, type Data, type
 import type { Office } from "../shared/office.ts";
 import { src, type Photo } from "../shared/photo.ts";
 import { LABEL, TRIES, key, stateOf, type Approval, type Log, type State } from "../shared/approval.ts";
+import { POST, placeOf, postState, type Post } from "../shared/post.ts";
 import { ApiError, api } from "./api";
 import { A, Top, toast } from "./ui";
 
 /** 글을 만들기 전에 할 일. 없으면 null */
-const todo = (x: Listing, pics: Photo[]): [string, string, string] | null => {
+export const todo = (x: Listing, pics: Photo[]): [string, string, string] | null => {
   const n = lacks(x.data).length, p = pics.filter((i) => !i.checked); const at = `/listings/${x.id}`;
   return n ? [at, `정보 ${n}개를 더 채워 주세요`, "정보 채우기"] : !pics.length ? [at, "사진을 먼저 올려 주세요", "사진 올리기"] : p.length ? [`${at}/photos/${p[0].id}`, `사진 ${p.length}장을 확인해 주세요`, "사진 확인하기"] : null;
 };
 /** 글마다 지금 승인 상태를 셈합니다 */
 export const states = (drafts: Draft[], aps: Approval[], list: Listing[], offices: Office[], pics: Photo[]) => drafts.flatMap((x) => { const l = list.find((i) => i.id === x.listing_id), a = aps.find((i) => i.listing_id === x.listing_id && i.type === x.type); return l ? [{ x, l, a, st: stateOf(a, key(x, l.data, offices.find((o) => o.id === l.data.office), pics)) }] : []; });
+/** 올린 글마다 지금 할 일을 셈합니다 */
+export const live = (posts: Post[], list: Listing[], all: ReturnType<typeof states>, offices: Office[], pics: Photo[]) => posts.flatMap((p) => { const l = list.find((x) => x.id === p.listing_id), i = all.find((x) => x.l.id === p.listing_id && x.x.type === p.type); return l ? [{ p, l, st: postState(p, !!l.done, i && key(i.x, l.data, offices.find((o) => o.id === l.data.office), pics)), ok: i?.st === "ok" }] : []; });
+export type Live = ReturnType<typeof live>;
+/** 올린 글 목록. 주소를 적고, 열고, 고치거나 내린 것을 표시합니다 */
+export function Posts({ list, url, reload, title = "올린 글" }: { list: Live; url?: string; reload: () => Promise<void>; title?: string }) {
+  const [v, setV] = useState(""), [busy, setBusy] = useState(false), [fail, setFail] = useState(""), [del, setDel] = useState("");
+  const run = async (f: () => Promise<unknown>, done: string) => { setBusy(true); setFail(""); try { await f(); await reload(); setV(""); setDel(""); toast(done); } catch (e) { setFail((e as Error).message); } setBusy(false); };
+  const act = (p: Post, a: string, done: string) => run(() => api(`/posts/${p.id}`, "PUT", { act: a }), done);
+  return <section className="card col"><div><h2>{title}</h2>{url && <p className="m" style={{ marginTop: 4 }}>올린 글의 주소를 적어 두면 고치거나 내려야 할 때 알려 드려요.</p>}</div>
+    {list.length > 0 && <ul className="posts">{list.map(({ p, st, ok }) => <li key={p.id}><div className="hd" style={{ margin: 0 }}><b>{placeOf(p.url)}</b><span className={st === "edit" || st === "take" ? "bdg no" : "bdg"}>{POST[st]}</span></div><p className="m cutl">{p.url}</p>
+      {st === "edit" && <p className="m">{ok ? "앱의 글이 바뀌었어요. 블로그 글도 똑같이 고친 뒤 눌러 주세요." : "앱의 글이 바뀌었거나 승인 전이에요. 승인받은 뒤 블로그 글도 고쳐 주세요."}</p>}{st === "take" && <p className="m">거래가 끝났어요. 블로그에서 글을 지운 뒤 눌러 주세요.</p>}
+      <div className="two"><a className="btn s" href={p.url} target="_blank" rel="noreferrer">글 열기</a>{st === "down" ? <button type="button" className="btn s" disabled={busy} onClick={() => act(p, "up", "다시 올린 글로 바꿨어요.")}>다시 올렸어요</button> : st === "edit" && ok ? <button type="button" className="btn s" disabled={busy} onClick={() => act(p, "fixed", "고친 글로 표시했어요.")}>고쳤어요</button> : <button type="button" className="btn s" disabled={busy} onClick={() => act(p, "down", "내린 글로 표시했어요.")}>내렸어요</button>}</div>
+      {del === p.id ? <div className="lk"><span className="m">목록에서만 빠져요. 뺄까요?</span><button type="button" disabled={busy} onClick={() => run(() => api(`/posts/${p.id}`, "DELETE"), "주소를 뺐어요.")}>빼기</button><button type="button" onClick={() => setDel("")}>그대로 두기</button></div> : <div className="lk">{st === "edit" && ok && <button type="button" disabled={busy} onClick={() => act(p, "down", "내린 글로 표시했어요.")}>내렸어요</button>}<button type="button" onClick={() => setDel(p.id)}>잘못 적은 주소 빼기</button></div>}</li>)}</ul>}
+    {url && <form className="f" onSubmit={(e) => { e.preventDefault(); run(() => api(`${url}/posts`, "POST", { url: v }), "주소를 적어 뒀어요."); }}><label htmlFor="p-url">올린 글 주소</label><div className="zip"><input id="p-url" inputMode="url" maxLength={600} placeholder="https://blog.naver.com/..." value={v} onChange={(e) => { setV(e.target.value); setFail(""); }} /><button className="btn t s" disabled={busy || !v.trim()}>저장</button></div></form>}
+    {fail && <p className="note bad" role="alert">{fail}</p>}</section>;
+}
 export function MakeList({ list, pics, st }: { list: Listing[]; pics: Photo[]; st: ReturnType<typeof states> }) {
   return <><Top title="콘텐츠 제작" sub="매물을 고르면 블로그 글과 숏폼 대본을 만들어요" />
     {!list.length ? <div className="card sky col" style={{ maxWidth: 640 }}><h3>아직 등록한 매물이 없어요</h3><p>매물 정보와 사진이 있어야 글을 만들 수 있어요.</p><A to="/listings/new" className="btn">매물 등록하기</A></div>
@@ -28,28 +45,38 @@ async function copy(text: string, html?: string) {
 }
 const apple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
-export function Make({ item, type, office, pics, draft, put, ap, setAp }: { item: Listing; type: Type; office?: Office; pics: Photo[]; draft?: Draft; put: (d: Draft) => void; ap?: Approval; setAp: (a: Approval) => void }) {
-  const d = item.data, wait = todo(item, pics), [busy, setBusy] = useState(false), [fail, setFail] = useState(""), [tone, setTone] = useState<Tone>(draft?.tone ?? "talk"), [again, setAgain] = useState(false), [made, setMade] = useState(0), held = !!draft && stateOf(ap, key(draft, d, office, pics)) === "wait";
+export function Make({ item, type, office, pics, draft, put, ap, setAp, posts, reload }: { posts: Live; reload: () => Promise<void>; item: Listing; type: Type; office?: Office; pics: Photo[]; draft?: Draft; put: (d: Draft) => void; ap?: Approval; setAp: (a: Approval) => void }) {
+  const d = item.data, url = `/listings/${item.id}/drafts/${type}`, wait = todo(item, pics), [busy, setBusy] = useState(false), [fail, setFail] = useState(""), [tone, setTone] = useState<Tone>(draft?.tone ?? "talk"), [again, setAgain] = useState(false), [made, setMade] = useState(0), held = !!draft && stateOf(ap, key(draft, d, office, pics)) === "wait";
   const head = <><Top title={titleOf(d)} sub="콘텐츠 제작" back="/make" /><div className="chips" role="group" aria-label="종류 고르기" style={{ marginBottom: 16 }}>{TYPES.map(([k, n]) => <A key={k} to={`/make/${item.id}/${k}`} className="chip" aria-current={k === type ? "page" : undefined}>{n}</A>)}</div></>;
   async function make() {
     setBusy(true); setFail("");
-    try { put(await api<Draft>(`/listings/${item.id}/drafts/${type}`, "POST", { tone })); setAgain(false); setMade((n) => n + 1); scrollTo(0, 0); toast("초안을 만들었어요. 읽어 보고 고쳐 주세요."); } catch (e) { setFail((e as ApiError).message); }
+    try { put(await api<Draft>(`/listings/${item.id}/drafts/${type}`, "POST", { tone })); gone.delete(url); setAgain(false); setMade((n) => n + 1); scrollTo(0, 0); toast("초안을 만들었어요. 읽어 보고 고쳐 주세요."); } catch (e) { setFail((e as ApiError).message); }
     setBusy(false);
   }
   const form = <><div className="col" style={{ gap: 8 }} role="group" aria-label="말투"><b>말투</b><div className="tone">{TONES.map(([k, n, ex]) => <button key={k} type="button" className="chip" aria-pressed={tone === k} disabled={busy} onClick={() => setTone(k)}><span>{n}</span><small>{ex}</small></button>)}</div></div>
     {fail && <p className="note bad" role="alert">{fail}</p>}
     <button type="button" className="btn" disabled={busy} onClick={make}>{busy ? "AI가 쓰는 중이에요" : draft ? "새로 만들기" : "초안 만들기"}</button>{busy && <p className="m" role="status">1분 안팎이 걸려요. 이 화면을 닫지 마세요.</p>}</>;
-  if (wait && !draft) return <>{head}<div className="card sky col" style={{ maxWidth: 640 }}><h2>아직 만들 수 없어요</h2><p>{wait[1]}</p><A to={wait[0]} className="btn">{wait[2]}</A></div></>;
-  if (!draft) return <>{head}<div className="card col" style={{ maxWidth: 640 }}><div><h2>{type === "blog" ? "블로그 글 만들기" : "숏폼 대본 만들기"}</h2><p style={{ marginTop: 6 }}>{type === "blog" ? "2,500자 안팎의 글을 쓰고 사진을 나눠 넣어요." : "30초 영상의 장면, 자막, 읽을 말을 만들어요."} 매물 정보에 적힌 사실만 쓰도록 하고, 꼭 표시할 정보는 앱이 그대로 붙여요.</p></div>{form}<p className="m">지번, 호수, 메모, 사무소 정보와 사진은 AI에 보내지 않아요.</p></div></>;
-  return <>{head}<Editor key={`${draft.id}${made}`} {...{ d, office, pics, draft, put, ap, setAp }} url={`/listings/${item.id}/drafts/${type}`} held={held} redo={held ? null : <section className="card col"><div><h3>처음부터 다시 쓰기</h3><p className="m">지금 글은 사라져요.</p></div>{wait ? <A to={wait[0]} className="btn s">{wait[2]}</A> : again ? <>{form}<button type="button" className="btn s" disabled={busy} onClick={() => setAgain(false)}>그대로 두기</button></> : <button type="button" className="btn s" onClick={() => setAgain(true)}>다시 쓰기</button>}</section>} /></>;
+  const mine = <Posts list={posts} url={draft || posts.length ? url : undefined} reload={reload} />, past = <>{posts.length > 0 && mine}<History url={url} at={`${posts.length}`} /></>, side = (x: ReactNode) => <div className="col" style={{ maxWidth: 640 }}>{x}{past}</div>;
+  if (item.done) return <>{head}{side(<div className="card sky col"><h2>거래가 끝난 매물이에요</h2><p>새 글을 만들거나 복사할 수 없어요. 다시 광고하려면 매물 화면에서 거래 중으로 되돌려 주세요.</p><A to={`/listings/${item.id}`} className="btn">매물 보기</A></div>)}</>;
+  if (wait && !draft) return <>{head}{side(<div className="card sky col"><h2>아직 만들 수 없어요</h2><p>{wait[1]}</p><A to={wait[0]} className="btn">{wait[2]}</A></div>)}</>;
+  if (!draft) return <>{head}{side(<div className="card col"><div><h2>{type === "blog" ? "블로그 글 만들기" : "숏폼 대본 만들기"}</h2><p style={{ marginTop: 6 }}>{type === "blog" ? "2,500자 안팎의 글을 쓰고 사진을 나눠 넣어요." : "30초 영상의 장면, 자막, 읽을 말을 만들어요."} 매물 정보에 적힌 사실만 쓰도록 하고, 꼭 표시할 정보는 앱이 그대로 붙여요.</p></div>{form}<p className="m">지번, 호수, 메모, 사무소 정보와 사진은 AI에 보내지 않아요.</p></div>)}</>;
+  return <>{head}<Editor key={`${draft.id}${made}`} {...{ d, office, pics, draft, put, ap, setAp }} url={url} mine={mine} kill={<Kill url={url} type={type} held={held} reload={reload} />} held={held} redo={held ? null : <section className="card col"><div><h3>처음부터 다시 쓰기</h3><p className="m">지금 글은 사라져요.</p></div>{wait ? <A to={wait[0]} className="btn s">{wait[2]}</A> : again ? <>{form}<button type="button" className="btn s" disabled={busy} onClick={() => setAgain(false)}>그대로 두기</button></> : <button type="button" className="btn s" onClick={() => setAgain(true)}>다시 쓰기</button>}</section>} /></>;
 }
 
-type EP = { d: Data; office?: Office; pics: Photo[]; draft: Draft; put: (d: Draft) => void; url: string; redo: ReactNode; held: boolean; ap?: Approval; setAp: (a: Approval) => void };
-function Editor({ d, office, pics, draft, put, url, redo, held, ap, setAp }: EP) {
+/** 글만 지우기 */
+function Kill({ url, type, held, reload }: { url: string; type: Type; held: boolean; reload: () => Promise<void> }) {
+  const [ask, setAsk] = useState(false), [busy, setBusy] = useState(false), n = type === "blog" ? "블로그 글" : "숏폼 대본";
+  async function run() { setBusy(true); try { await api(url, "DELETE"); gone.add(url); await reload(); scrollTo(0, 0); toast(`${n}을 지웠어요.`); } catch (e) { toast((e as Error).message); setBusy(false); } }
+  return <section id="kill" className="card col"><div><h3>{n} 지우기</h3><p className="m">매물과 승인 기록은 남아요. 블로그에 올린 글은 지워지지 않아요.</p></div>{ask ? <><p className="note bad">{held ? "중개사에게 보낸 링크도 닫혀요. " : ""}되돌릴 수 없어요. 지울까요?</p><div className="two"><button type="button" className="btn s" disabled={busy} onClick={() => setAsk(false)}>그대로 두기</button><button type="button" className="btn bad" disabled={busy} onClick={run}>지우기</button></div></> : <button type="button" className="btn s" onClick={() => setAsk(true)}>글 지우기</button>}</section>;
+}
+/** 지운 글을 화면을 닫으며 다시 저장하지 않도록 기억합니다 */
+const gone = new Set<string>();
+type EP = { d: Data; office?: Office; pics: Photo[]; draft: Draft; put: (d: Draft) => void; url: string; redo: ReactNode; mine: ReactNode; kill: ReactNode; held: boolean; ap?: Approval; setAp: (a: Approval) => void };
+function Editor({ d, office, pics, draft, put, url, redo, mine, kill, held, ap, setAp }: EP) {
   const [v, setV] = useState(draft.data), [edit, setEdit] = useState(false), [note, setNote] = useState(""), [seen, setSeen] = useState(false), [saving, setSaving] = useState("");
   const ver = useRef(draft.ver), now = useRef(v), dirty = useRef(false), line = useRef<Promise<unknown>>(Promise.resolve()), timer = useRef(0), blog = draft.type === "blog", has = pics.filter((p) => p.checked).map((p) => p.id), x = { ...draft, data: v };
   // 적는 동안 스스로 저장합니다. 앞의 저장이 끝난 뒤에 다음 것을 보냅니다
-  const send = (fit = false) => { clearTimeout(timer.current); if (!dirty.current && !fit) return line.current; dirty.current = false; return (line.current = line.current.then(async () => { try { const r = await api<Draft>(url, "PUT", { data: now.current, ver: ver.current, fit }); ver.current = r.ver; put(r); setNote(dirty.current ? "" : "저장했어요"); } catch (e) { dirty.current = true; setNote((e as Error).message); } })); };
+  const send = (fit = false) => { clearTimeout(timer.current); if ((!dirty.current && !fit) || gone.has(url)) return line.current; dirty.current = false; return (line.current = line.current.then(async () => { try { const r = await api<Draft>(url, "PUT", { data: now.current, ver: ver.current, fit }); ver.current = r.ver; put(r); setNote(dirty.current ? "" : "저장했어요"); } catch (e) { dirty.current = true; setNote((e as Error).message); } })); };
   const change = (n: Blog | Short) => { now.current = n; setV(n); dirty.current = true; setNote(""); setSeen(false); clearTimeout(timer.current); timer.current = window.setTimeout(() => send(), 900); };
   useEffect(() => { const f = (e: BeforeUnloadEvent) => { if (dirty.current) { send(); e.preventDefault(); } }; addEventListener("beforeunload", f); return () => { removeEventListener("beforeunload", f); send(); }; }, []);
   const st = stateOf(ap, key(draft, d, office, pics)), same = draft.data === v || JSON.stringify(draft.data) === JSON.stringify(v), now2: State = st === "ok" && !same ? "stale" : st;
@@ -69,7 +96,7 @@ function Editor({ d, office, pics, draft, put, url, redo, held, ap, setAp }: EP)
   const C = ({ t, onClick }: { t: string; onClick: () => void }) => <button type="button" className="btn s" disabled={!can} onClick={onClick}>{t}</button>;
   const p = blog ? paste(v as Blog, d, office, has) : null;
   return <div className="lv"><div className="col">
-    <div className="hd" style={{ margin: 0 }}><div className="chips" role="group" aria-label="보기 고르기"><button className="chip" aria-pressed={!edit} onClick={() => { send(); setEdit(false); }}>완성 모습</button><button className="chip" aria-pressed={edit && !held} disabled={held} onClick={() => setEdit(true)}>글 고치기</button></div><span className="m" role="status">{note}</span></div>
+    <div className="hd" style={{ margin: 0 }}><div className="chips" role="group" aria-label="보기 고르기"><button className="chip" aria-pressed={!edit} onClick={() => { send(); setEdit(false); }}>완성 모습</button><button className="chip" aria-pressed={edit && !held} disabled={held} onClick={() => setEdit(true)}>글 고치기</button><button className="chip" onClick={() => document.getElementById("kill")?.scrollIntoView({ behavior: "smooth", block: "center" })}>지우기</button></div><span className="m" role="status">{note}</span></div>
     {edit && now2 === "ok" && <p className="note">고치면 승인이 풀려서 다시 승인받아야 해요.</p>}
     {edit && !held ? blog ? <BlogEdit v={v as Blog} pics={pics.filter((i) => i.checked)} set={change} /> : <ShortEdit v={v as Short} pics={pics.filter((i) => i.checked)} set={change} /> : blog ? <BlogView v={v as Blog} sub={[area(d.jibun), priceText(d)].filter(Boolean).join(" · ")} must={lines(d, office)} url={url1} /> : <ShortView v={v as Short} url={url1} />}
   </div><div className="col">
@@ -82,7 +109,7 @@ function Editor({ d, office, pics, draft, put, url, redo, held, ap, setAp }: EP)
         <div className="two"><a className="btn s" href="https://blog.naver.com/GoBlogWrite.naver" target="_blank" rel="noreferrer">네이버 글쓰기</a><a className="btn s" href="https://www.tistory.com/" target="_blank" rel="noreferrer">티스토리 열기</a></div></>
         : <><div className="two"><C t="대본 복사" onClick={() => give(script(v as Short, has), "대본을")} /><C t="설명글 복사" onClick={() => give(caption(v as Short, d, office), "설명글을")} /></div><button type="button" className="btn s" disabled={!can || !!saving || !ids.length} onClick={photos}>{saving || `사진 ${ids.length}장 저장`}</button><p className="m">영상을 올릴 때 설명글을 함께 넣어 주세요. 꼭 표시할 정보와 태그가 들어 있어요.</p></>}
       <p className="m">점검은 빠진 것을 찾아 주는 도구예요. 광고가 법에 맞는지 보증하지는 않아요.</p></section>
-    <History url={url} at={`${draft.ver}${ap?.id}${ap?.status}`} />{redo}</div></div>;
+    {mine}<History url={url} at={`${draft.ver}${ap?.id}${ap?.status}`} />{redo}{kill}</div></div>;
 }
 const when = (t: number) => new Date(t).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
 type AP = { st: State; ap?: Approval; setAp: (a: Approval) => void; url: string; stop: boolean; seen: boolean; setSeen: (b: boolean) => void; name: string; kind: string; before: () => Promise<number> };

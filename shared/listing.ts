@@ -26,7 +26,7 @@ const INT: Record<string, number> = { total: 3, price: 8, rent: 6, rooms: 2, bat
 const DEC: Record<string, number> = { area: 10, park: 7, feeWon: 7, a1: 7, a2: 7, a3: 7, a4: 7, a5: 7, a6: 7, a7: 7, a8: 7 };
 const DATE = ["moveDate", "approved", "checked"];
 export type Data = Record<string, string>;
-export type Listing = { id: string; data: Data; updated_at: number };
+export type Listing = { id: string; data: Data; updated_at: number; done?: number };
 const real = (s: string) => { const d = new Date(`${s}T00:00:00Z`); return !Number.isNaN(+d) && d.toISOString().slice(0, 10) === s; };
 /** 숫자 칸에 적는 동안 쓰는 정리. 소수점은 하나만 남깁니다 */
 export const num = (v: string, dec: boolean, max: number) => { const s = v.replace(dec ? /[^\d.]/g : /\D/g, ""), [a, ...b] = s.split("."); return (b.length ? `${a}.${b.join("").slice(0, 2)}` : a).slice(0, max); };
