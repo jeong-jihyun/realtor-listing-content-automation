@@ -33,14 +33,18 @@ const PRAISE = /쾌적|깔끔|편리|아늑|넉넉|널찍|우수|훌륭|탁월|�
 const nums = (s: string) => (s.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => String(Number(n.replace(/,/g, ""))));
 /** 매물 정보에 없는 숫자. 지어낸 사실을 찾는 데 씁니다 */
 export function strange(s: string, d: Data): string[] { const ok = new Set(nums(`${facts(d)} ${d.jibun ?? ""}`)); return [...new Set(nums(s.replace(/30초/g, "")))].filter((n) => !ok.has(n)); }
+const THINGS = /엘리베이터|승강기|베란다|발코니|테라스|다용도실|드레스룸|붙박이장|빌트인|풀옵션|에어컨|냉장고|세탁기|인덕션|식기세척기|CCTV|경비실|무인택배|놀이터|헬스장|공원|한강|마트|시장|편의점|병원|학교|카페|버스|지하철|전망|조망|통풍|채광|단열|방음/g;
+/** 매물 정보에 없는 시설이나 주변 환경 */
+export function extra(s: string, d: Data): string[] { const f = facts(d); return [...new Set(s.match(THINGS) ?? [])].filter((w) => !f.includes(w)); }
 export type Check = { ok: boolean; stop: boolean; t: string; why?: string };
 export function checks(x: Draft, d: Data, o: Office | undefined): Check[] {
-  const s = textOf(x.type, x.data), b = banned(s), n = strange(s, d), must = lines(d, o), empty = must.filter((l) => !l[1]).map((l) => l[0]), long = x.type === "short" ? (x.data as Short).scenes.reduce((a, c) => a + c.say.length, 0) : 0;
+  const s = textOf(x.type, x.data), b = banned(s), n = strange(s, d), e = extra(s, d), must = lines(d, o), empty = must.filter((l) => !l[1]).map((l) => l[0]), long = x.type === "short" ? (x.data as Short).scenes.reduce((a, c) => a + c.say.length, 0) : 0;
   return [
     { ok: !!o && !empty.length, stop: true, t: `꼭 표시할 정보 ${must.length}개가 글 끝에 들어가요`, why: `비어 있어요: ${empty.join(", ") || "중개사무소"}` },
     { ok: x.base === stamp(d, o), stop: true, t: "글을 만든 뒤 매물 정보가 바뀌지 않았어요", why: "매물 정보가 바뀌었어요. 초안을 다시 만들거나, 글을 고친 뒤 '바뀐 정보에 맞췄어요'를 눌러 주세요." },
     { ok: !b.length, stop: true, t: "부풀리거나 단정하는 표현이 없어요", why: b.map((i) => `"${i.w}": ${i.why}`).join("\n") },
     { ok: !n.length, stop: false, t: "매물 정보에 없는 숫자가 없어요", why: `매물 정보에 없는 숫자예요: ${n.join(", ")}. 맞는 내용인지 봐 주세요.` },
+    { ok: !e.length, stop: false, t: "매물 정보에 없는 시설이 없어요", why: `매물 정보에 없는 말이에요: ${e.join(", ")}. 이 집에 있다는 뜻으로 읽히면 지워 주세요.` },
     ...(x.type === "short" ? [{ ok: long <= SECONDS * 6.5, stop: false, t: `${SECONDS}초 안에 읽을 수 있어요`, why: `읽을 말이 ${long}자예요. ${Math.floor(SECONDS * 6.5)}자 안으로 줄이면 편하게 읽을 수 있어요.` }] : []),
   ];
 }
@@ -65,6 +69,8 @@ export function cleanDraft(type: Type, x: any, ids: string[]): Blog | Short | nu
   const scenes = (Array.isArray(x?.scenes) ? x.scenes : []).slice(0, 8).map((s: any): Scene => ({ pic: pic(s?.pic), sec: 0, cap: str(s?.cap, 60), say: str(s?.say, 200) })).filter((s: Scene) => s.cap || s.say);
   return title && scenes.length ? { title, scenes: timing(scenes), tags } : null;
 }
+/** AI가 부탁 글의 말을 본문에 흘린 줄을 지웁니다 */
+export const tidy = (x: any) => { if (Array.isArray(x?.parts)) for (const p of x.parts) if (typeof p?.p === "string") p.p = p.p.split("\n").filter((l: string) => !/^\s*[*#]|\[매물 정보\]/.test(l)).join("\n").replace(/\n{3,}/g, "\n\n"); return x; };
 /** 확인을 마친 사진을 순서대로 나눠 넣습니다 */
 export function place(type: Type, x: Blog | Short, ids: string[]): Blog | Short {
   if (type === "short") return { ...x, scenes: (x as Short).scenes.map((s, i, a) => ({ ...s, pic: ids[i === a.length - 1 && a.length > ids.length ? 0 : i % ids.length] ?? "" })) } as Short;
@@ -100,7 +106,7 @@ export function prompt(type: Type, tone: Tone, d: Data, fix: string[] = []): { s
 - title: 지역, 매물 종류, 거래 형태가 드러나는 40자 안팎의 제목. 검색하는 사람이 쓸 말로 짓되 '3방'처럼 줄이지 말고 '방 3개'처럼 쓴다.
 - parts: 아래 ${plan(d).length}개 부분을 이 순서대로 쓴다. h는 짧은 소제목이고 첫 부분의 h만 빈 문자열이다.
 ${plan(d).map((x, n) => `  ${n + 1}) ${x}`).join("\n")}
-- 분량: p마다 ${Math.round((CHARS * 1.25) / plan(d).length / 10) * 10}자 안팎, 여덟 문장에서 열 문장. 모두 합쳐 ${CHARS}자를 넘긴다. 짧게 끝내지 않는다.
+- 분량: p마다 ${Math.round((CHARS * 1.1) / plan(d).length / 10) * 10}자 안팎, 여덟 문장에서 열 문장. 모두 합쳐 ${CHARS}자를 넘긴다. 짧게 끝내지 않는다.
 - p 안에서는 두세 문장마다 빈 줄을 넣어 문단을 나눈다. 한 문장마다 줄을 바꾸지 않는다.
 - 분량을 채우려고 이 매물의 사실을 지어내지 않는다. 대신 그 정보가 무엇을 뜻하는지, 보러 가서 어떻게 확인하면 좋은지를 일반 안내로 풀어 쓴다. 일반 안내는 이 매물이 그렇다는 말로 들리지 않게 쓴다.
 - 앞에서 쓴 정보를 뒤에서 그대로 되풀이하지 않는다. '확인됩니다', '나와 있어요' 같은 남의 말 전하는 투를 쓰지 않는다.
@@ -118,6 +124,7 @@ ${plan(d).map((x, n) => `  ${n + 1}) ${x}`).join("\n")}
 export function faults(type: Type, x: Blog | Short, d: Data): string[] {
   const s = textOf(type, x), out = banned(s).map((b) => `"${b.w}" 표현을 빼라`), n = strange(s, d), nice = [...new Set(s.match(PRAISE) ?? [])], len = type === "blog" ? (x as Blog).parts.reduce((a, p) => a + p.p.length, 0) : (x as Short).scenes.reduce((a, c) => a + c.say.length, 0);
   if (n.length) out.push(`매물 정보에 없는 숫자 ${n.join(", ")}을 빼라`);
+  const e = extra(s, d); if (e.length) out.push(`매물 정보에 없는 말(${e.join(", ")})을 쓴 문장을 빼라`);
   if (nice.length) out.push(`근거 없이 좋게 평가하는 말(${nice.join(", ")})을 빼고 사실만 적어라`);
   if (type === "blog" && len < CHARS * 0.7) out.push(`본문이 ${len}자로 짧다. ${CHARS}자 안팎으로 늘려라`);
   if (type === "blog" && len > CHARS * 1.4) out.push(`본문이 ${len}자로 길다. ${CHARS}자 안팎으로 줄여라`);

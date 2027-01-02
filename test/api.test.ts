@@ -7,7 +7,7 @@ import { check, clean, fullAddr } from "../shared/office.ts";
 import { cleanMasks, cleanMeta, hasExif, strip } from "../shared/photo.ts";
 import { isArea, looksReg, match, names, split, toBroker } from "../shared/broker.ts";
 import { clean as cleanL, lacks, lines, won } from "../shared/listing.ts";
-import { banned, caption, checks, cleanDraft, facts, paste, place, prompt, script, strange, timing } from "../shared/draft.ts";
+import { banned, caption, checks, cleanDraft, extra, facts, paste, place, prompt, script, strange, timing } from "../shared/draft.ts";
 import { caret, tel } from "../shared/tel.ts";
 
 const O = "https://app.test", good = { name: "망원하늘 공인중개사사무소", rep: "김하늘", reg: "11440-2024-00001", tel: "02-555-0142", addr: "서울 마포구 망원동 1-1" };
@@ -183,6 +183,7 @@ test("AI에는 지번, 호수, 도로명, 메모, 사무소 정보를 보내지 
 test("부풀린 표현과 없는 숫자를 찾는다", () => {
   assert.deepEqual(banned("최고층 15층").length, 0); assert.equal(banned("역세권 급매, 최고의 집").length, 3);
   assert.deepEqual(strange("보증금 3억 5,000만 원, 월세 80만 원, 전용 59.94㎡, 7층, 2018년 5월 21일", full), []); assert.deepEqual(strange("18평, 도보 7분, 1.1대", full), ["18"]);
+  assert.deepEqual(extra("엘리베이터로 오르내려요. 망원역 걸어서 7분", full), ["엘리베이터"]); assert.deepEqual(extra("베란다를 넓혔어요", cleanL({ ...full, point: "베란다 확장" })), []);
 });
 test("대본 시간은 늘 30초이고 사진은 빠짐없이 들어간다", () => {
   for (const n of [1, 5, 8]) assert.equal(timing(Array.from({ length: n }, (_, i) => ({ pic: "", sec: 0, cap: "a", say: "가".repeat(i * 7) }))).reduce((a, s) => a + s.sec, 0), 30);
