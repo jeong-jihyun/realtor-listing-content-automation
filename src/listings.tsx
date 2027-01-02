@@ -1,6 +1,6 @@
 import { Posts, type Live } from "./make";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { DEALS, DIRS, FEES, JIMOK, KINDS, SRCS, area, clean, dealOf, kindOf, lacks, lines, needItems, num, priceText, titleOf, won, wrong, type Data, type Listing } from "../shared/listing.ts";
+import { DEALS, DIRS, FEES, JIMOK, KINDS, SRCS, area, clean, dealOf, kindOf, lacks, lines, needItems, num, priceText, titleOf, won, whole, wrong, type Data, type Listing } from "../shared/listing.ts";
 import type { Office } from "../shared/office.ts";
 import { src, type Photo } from "../shared/photo.ts";
 import { Photos } from "./photos";
@@ -77,8 +77,8 @@ export function ListingForm({ item, offices, reload }: { item?: Listing; offices
           {g === "house" && box("hideLot", "의뢰인이 지번 공개를 원하지 않아요 (동까지만 표시)")}
           {F("name", g === "land" ? "부를 이름 (선택)" : "건물·단지 이름 (선택)", inp("name", { ph: g === "land" ? "예: 도로변 대지" : "예: 망원하늘아파트" }), { hint: "목록에서 알아보기 쉽게 쓰는 이름이에요." })}
           {g !== "land" && <div className="two">{g === "home" && F("dong", "동 (있으면)", inp("dong", { ph: "예: 101", max: 10 }))}{F("ho", "호수 (광고에 안 나옴)", inp("ho", { ph: "예: 1203", max: 10 }))}</div>}
-          {(g === "home" || g === "shop") && F("floor", "해당 층", inp("floor", { ph: "예: 12, 지하는 B1", max: 6 }))}
-          {g === "home" && box("hideFloor", "의뢰인이 층 공개를 원하지 않아요")}{g === "home" && v.hideFloor && F("band", "대신 표시할 층", chips("band", [["저", "저층"], ["중", "중층"], ["고", "고층"]]), { grp: true })}</section>
+          {((g === "home" && !whole(d)) || g === "shop") && F("floor", "해당 층", inp("floor", { ph: "예: 12, 지하는 B1", max: 6 }))}
+          {g === "home" && !whole(d) && box("hideFloor", "의뢰인이 층 공개를 원하지 않아요")}{g === "home" && !whole(d) && v.hideFloor && F("band", "대신 표시할 층", chips("band", [["저", "저층"], ["중", "중층"], ["고", "고층"]]), { grp: true })}</section>
         <section className="card col"><h2>가격과 면적</h2>
           {F("price", month ? "보증금" : v.deal === "jeonse" ? "전세 보증금" : "매매가격", inp("price", { n: "int", max: 8, unit: "만 원", ph: "예: 35000" }), { hint: won(d.price) })}
           {month && F("rent", "월세", inp("rent", { n: "int", max: 6, unit: "만 원", ph: "예: 80" }), { hint: won(d.rent) })}

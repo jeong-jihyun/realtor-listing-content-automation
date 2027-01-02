@@ -7,4 +7,6 @@ export type Store = {
   all<T>(sql: string, ...values: Value[]): Promise<T[]>;
   /** 모두 성공하거나 모두 취소됩니다. 마지막 문장이 바꾼 줄 수를 돌려줍니다 */
   run(...list: Statement[]): Promise<number>;
+  /** 저장소를 통째로 비웁니다. 줄만 지우면 자리가 다 돌아오지 않아 사진 저장소에만 둡니다 */
+  clear?(): Promise<void>;
 };

@@ -199,7 +199,7 @@ app.delete("/listings/:id", async (c) => {
   // 밖에 남은 글의 주소를 잃어버리지 않도록 먼저 내리게 합니다
   const up = (await d.all("select 1 from posts where listing_id = ? and down_at = 0", id)).length; if (up) return c.json({ error: `아직 내리지 않은 글이 ${up}개 있어요. 블로그에서 내린 뒤 '내렸어요'를 누르고 지워 주세요.` }, 409);
   await d.run(["delete from posts where listing_id = ?", id], ["delete from closed where listing_id = ?", id], ["delete from photos where listing_id = ?", id], ["delete from drafts where listing_id = ?", id], ["delete from approvals where listing_id = ?", id], ["delete from logs where listing_id = ?", id], ["delete from listings where id = ?", id]);
-  if (n) await (await files(c, id)).run(["delete from files"]);
+  if (n) await empty(c, id);
   return c.json({ ok: true });
 });
 
@@ -213,8 +213,9 @@ app.put("/listings/:id/done", async (c) => {
 // 사진. 정보는 DB에, 그림은 매물마다 따로 둔 저장소에 원본(o)과 가린 사진(m)으로 넣습니다
 const TOO = { error: "사진을 읽지 못했어요. 다른 사진으로 해 주세요." };
 async function files(c: C, listing: string) { const f = c.env.FILES!(listing); await f.run(["create table if not exists files (key text primary key, data blob not null)"]); return f; }
+const empty = async (c: C, id: string) => { const f = await files(c, id); await (f.clear ? f.clear() : f.run(["delete from files"])); };
 type Raw = Omit<Photo, "masks" | "checked"> & { masks: string; checked: number };
-const PCOLS = "id, listing_id, w, h, masks, checked, v";
+const PCOLS = "id, listing_id, w, h, masks, checked, v, size";
 const toPhoto = (r: Raw): Photo => ({ ...r, masks: JSON.parse(r.masks), checked: !!r.checked });
 const full = (e: unknown) => /FULL|full/.test(String((e as Error)?.message));
 /** 본문은 원본과 가린 사진을 이어 붙인 것이고, 원본 길이 n은 x-photo 머리글에 있습니다 */
@@ -237,11 +238,17 @@ app.post("/listings/:id/photos", async (c) => {
   try { await f.run(["insert into files (key, data) values (?, ?)", `${pid}/o`, p.o], ["insert into files (key, data) values (?, ?)", `${pid}/m`, p.m]); }
   catch (e) { if (full(e)) return c.json({ error: "사진을 둘 자리가 다 찼어요. 안 쓰는 매물이나 사진을 지워 주세요." }, 507); throw e; }
   await d.run([`insert into photos (id, listing_id, pos, w, h, masks, checked, v, size, created_at) values (?, ?, ?, ?, ?, ?, 0, 1, ?, ?)`, pid, id, l.top + 1, p.w, p.h, JSON.stringify(p.masks), p.o.byteLength + p.m.byteLength, Date.now()]);
-  return c.json({ id: pid, listing_id: id, w: p.w, h: p.h, masks: p.masks, checked: false, v: 1 } satisfies Photo, 201);
+  return c.json({ id: pid, listing_id: id, w: p.w, h: p.h, masks: p.masks, checked: false, v: 1, size: p.o.byteLength + p.m.byteLength } satisfies Photo, 201);
 });
 app.put("/listings/:id/photos", async (c) => {
   const id = c.req.param("id"), x = (await body(c)) as { ids?: unknown } | null, ids = Array.isArray(x?.ids) ? x.ids.filter((i): i is string => typeof i === "string").slice(0, MAX) : [];
   if (ids.length) await (await db(c)).run(...ids.map((i, n): [string, number, string, string] => ["update photos set pos = ? where id = ? and listing_id = ?", n + 1, i, id]));
+  return c.json({ ok: true });
+});
+// 거래가 끝난 매물의 사진만 비우기. 매물, 글, 승인 기록은 남깁니다
+app.delete("/listings/:id/photos", async (c) => {
+  const id = c.req.param("id"), d = await db(c); if (!(await d.all("select 1 from closed where listing_id = ?", id)).length) return c.json({ error: "거래가 끝난 매물의 사진만 한꺼번에 지울 수 있어요." }, 409);
+  await d.run(["delete from photos where listing_id = ?", id]); await empty(c, id);
   return c.json({ ok: true });
 });
 const find = async (c: C) => (await (await db(c)).all<Raw>(`select ${PCOLS} from photos where id = ?`, c.req.param("pid") ?? ""))[0];
@@ -252,9 +259,10 @@ app.get("/photos/:pid/:kind{[om]}", async (c) => {
 });
 app.put("/photos/:pid", async (c) => {
   const p = await pack(c), old = await find(c); if (!old) return c.json({ error: "이미 지워진 사진입니다." }, 404); if (!p || p.n) return c.json(TOO, 422);
-  try { await (await files(c, old.listing_id)).run(["update files set data = ? where key = ?", p.m, `${old.id}/m`]); } catch (e) { if (full(e)) return c.json({ error: "사진을 둘 자리가 다 찼어요. 안 쓰는 매물이나 사진을 지워 주세요." }, 507); throw e; }
-  await (await db(c)).run(["update photos set masks = ?, checked = ?, v = v + 1 where id = ?", JSON.stringify(p.masks), p.checked ? 1 : 0, old.id]);
-  return c.json({ ...toPhoto(old), masks: p.masks, checked: p.checked, v: old.v + 1 });
+  let size = old.size; const f = await files(c, old.listing_id);
+  try { await f.run(["update files set data = ? where key = ?", p.m, `${old.id}/m`]); size = (await f.all<{ n: number }>("select coalesce(sum(length(data)), 0) n from files where key in (?, ?)", `${old.id}/o`, `${old.id}/m`))[0].n; } catch (e) { if (full(e)) return c.json({ error: "사진을 둘 자리가 다 찼어요. 안 쓰는 매물이나 사진을 지워 주세요." }, 507); throw e; }
+  await (await db(c)).run(["update photos set masks = ?, checked = ?, v = v + 1, size = ? where id = ?", JSON.stringify(p.masks), p.checked ? 1 : 0, size, old.id]);
+  return c.json({ ...toPhoto(old), masks: p.masks, checked: p.checked, v: old.v + 1, size });
 });
 app.delete("/photos/:pid", async (c) => {
   const p = await find(c); if (!p) return c.json({ ok: true });

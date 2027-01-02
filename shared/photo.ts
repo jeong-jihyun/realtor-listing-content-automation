@@ -1,6 +1,8 @@
 // 사진과 가린 자리. 원본(o)은 로그인한 사람만 보고, 광고에는 가린 사진(m)만 씁니다.
 export type Mask = [x: number, y: number, w: number, h: number]; // 사진 크기를 1로 본 위치
-export type Photo = { id: string; listing_id: string; w: number; h: number; masks: Mask[]; checked: boolean; v: number };
+export type Photo = { id: string; listing_id: string; w: number; h: number; masks: Mask[]; checked: boolean; v: number; size: number };
+/** Cloudflare 무료 저장 한도(계정 전체) */
+export const ROOM = 5 * 1024 ** 3;
 export const MAX = 20, MIN = 5, SIDE = 2000, LIMIT = 6 * 1024 * 1024, MASKS = 60;
 const r4 = (n: number) => Math.round(n * 10000) / 10000;
 /** 사진 밖으로 나간 자리를 잘라 내고, 너무 작은 것은 버립니다 */

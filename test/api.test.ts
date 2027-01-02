@@ -101,6 +101,9 @@ test("매물 종류마다 필요한 항목만 묻는다", () => {
   assert.deepEqual(need({ kind: "shop", rooms: "", fee: "" }), []); assert.deepEqual(need({ kind: "house", floor: "" }), []); assert.deepEqual(need({ kind: "house", jibun: "서울 마포구 망원동", hideLot: "1" }), []);
   assert.deepEqual(lacks(cleanL({ kind: "land", deal: "sale" })).map((l) => l.k), ["office", "jibun", "price", "area", "jimok", "src"]);
   assert.deepEqual(need({ hideFloor: "1", floor: "" }), ["band"]);
+  // 다가구는 지번을 가릴 수 없고 층도 적는다. 건물 전체를 파는 매매만 층이 없다
+  assert.deepEqual(need({ kind: "multi", jibun: "서울 마포구 망원동", hideLot: "1", floor: "" }), ["jibun", "floor"]); assert.deepEqual(need({ kind: "multi", deal: "sale", floor: "" }), []);
+  assert.equal(line({ kind: "multi", dong: "", hideLot: "1", hideFloor: "1", band: "중" }, "소재지"), "서울 마포구 망원동 1-1 중층"); assert.equal(line({ kind: "multi", deal: "sale", dong: "" }, "소재지"), "서울 마포구 망원동 1-1");
 });
 test("정액 관리비가 월 10만 원 이상이면 비목별 금액과 합계를 본다", () => {
   assert.deepEqual(need({ a3: "" }), ["inc"]); assert.deepEqual(need({ a3: "3" }), ["inc"]); assert.deepEqual(need({ inc: "", feeUnknown: "1" }), []); assert.deepEqual(need({ feeWon: "9.9", inc: "" }), []); assert.deepEqual(need({ fee: "avg", feeWon: "20", inc: "" }), []);
@@ -159,7 +162,12 @@ test("사진의 원본과 가린 사진을 함께 보관하고, 매물을 지우
   const q = await (await send(up, "POST", A, M)).json() as any; await call(up, { method: "PUT", env: e, body: { ids: [q.id, p.id] } }); assert.deepEqual((await (await call("/photos", { env: e })).json() as any).map((x: any) => x.id), [q.id, p.id]);
   await call(`/photos/${q.id}`, { method: "DELETE", env: e }); assert.equal(dbs.get(l.id)!.prepare("select count(*) as n from files").get()!.n, 2);
   for (let i = 0; i < 19; i++) await send(up, "POST", A, M); assert.equal((await send(up, "POST", A, M)).status, 409);
-  await call(`/listings/${l.id}`, { method: "DELETE", env: e }); assert.equal(dbs.get(l.id)!.prepare("select count(*) as n from files").get()!.n, 0); assert.equal((await get("m"))[0], 404);
+  // 용량은 바꾼 사진까지 셈하고, 사진만 비우기는 거래가 끝난 매물에서만 된다
+  const ps = await (await call("/photos", { env: e })).json() as any[]; assert.equal(ps.length, 20); assert.ok(ps.every((x) => x.size === A.length + M.length));
+  const other = await (await call("/listings", { method: "POST", body: { kind: "apt", deal: "sale" } })).json() as any; await send(`/listings/${other.id}/photos`, "POST", A, M);
+  assert.equal((await call(up, { method: "DELETE", env: e, cookie: "" })).status, 401); assert.equal((await call(up, { method: "DELETE", env: e })).status, 409); await call(`/listings/${l.id}/done`, { method: "PUT", body: { done: true } });
+  assert.equal((await call(up, { method: "DELETE", env: e })).status, 200); assert.deepEqual((await (await call("/photos", { env: e })).json() as any[]).map((x) => x.listing_id), [other.id]); assert.equal(dbs.get(other.id)!.prepare("select count(*) as n from files").get()!.n, 2); assert.ok((await (await call("/listings")).json() as any[]).some((x) => x.id === l.id)); await call(`/listings/${other.id}`, { method: "DELETE", env: e });
+  await send(up, "POST", A, M); await call(`/listings/${l.id}`, { method: "DELETE", env: e }); assert.equal(dbs.get(l.id)!.prepare("select count(*) as n from files").get()!.n, 0); assert.equal((await get("m"))[0], 404);
 });
 test("가린 자리는 사진 안으로 맞추고 이상한 값은 버린다", () => {
   assert.deepEqual(cleanMasks([[-0.1, 0.5, 0.3, 0.9], [0.5, 0.5, 0.001, 0.2], ["a", 1, 1, 1], [0, 0, NaN, 1], "x"]), [[0, 0.5, 0.2, 0.5]]); assert.deepEqual(cleanMasks("x"), []); assert.equal(cleanMeta({ w: 0, h: 1, n: 1 }), null);

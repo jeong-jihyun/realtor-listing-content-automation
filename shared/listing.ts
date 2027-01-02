@@ -1,13 +1,14 @@
 import { type Office, fullAddr } from "./office.ts";
 // 매물 정보와 표시사항 규칙. 근거: 공인중개사법 시행령 제17조의2,
-// 국토교통부고시 제2024-748호(2025-01-01 시행). 고시가 바뀌면 lacks()와 lines()를 고치세요.
+// 국토교통부고시 제2024-748호(2025-01-01 시행) 전문과 2027-01-02에 대조함. 고시가 바뀌면 lacks()와 lines()를 고치세요.
+// house는 지번을 가릴 수 있는 단독주택만. 다가구는 고시 제6조 1호 나목이라 공동주택처럼 지번과 층을 적습니다
 export type Group = "home" | "house" | "shop" | "land";
 export const KINDS = [
   { id: "apt", label: "아파트", use: "공동주택(아파트)", group: "home" },
   { id: "villa", label: "빌라·연립", use: "공동주택(연립·다세대)", group: "home" },
   { id: "offi", label: "오피스텔", use: "업무시설(오피스텔)", group: "home" },
   { id: "house", label: "단독주택", use: "단독주택", group: "house" },
-  { id: "multi", label: "다가구·원룸", use: "단독주택(다가구주택)", group: "house" },
+  { id: "multi", label: "다가구·원룸", use: "단독주택(다가구주택)", group: "home" },
   { id: "shop", label: "상가", use: "근린생활시설", group: "shop" },
   { id: "office", label: "사무실", use: "업무시설(사무소)", group: "shop" },
   { id: "land", label: "토지", use: "토지", group: "land" },
@@ -69,12 +70,14 @@ export function wrong(d: Data): Record<string, string> {
   if (d.floor && d.floor[0] !== "B" && d.total && Number(d.floor) > Number(d.total)) e.floor = "해당 층이 총 층수보다 높아요";
   return e;
 }
+/** 다가구는 집마다 따로 팔 수 없어, 매매면 건물 전체라 해당 층이 없습니다 */
+export const whole = (d: Data) => d.kind === "multi" && d.deal === "sale";
 /** 광고를 만들기 전에 채워야 하는 항목 */
 export function lacks(d: Data): Lack[] {
   const g = kindOf(d)?.group, out: Lack[] = [], need = (ok: unknown, k: string, label: string) => { if (!ok) out.push({ k, label }); };
   need(d.office, "office", "중개사무소");
   need(d.jibun && ((g !== "home" && !(g === "house" && !d.hideLot)) || lot(d.jibun)), "jibun", d.jibun ? "지번까지 적은 주소" : "주소");
-  if (g === "home" || g === "shop") need(g === "home" && d.hideFloor ? d.band : d.floor, g === "home" && d.hideFloor ? "band" : "floor", g === "home" && d.hideFloor ? "저·중·고 층" : "해당 층");
+  if ((g === "home" && !whole(d)) || g === "shop") need(g === "home" && d.hideFloor ? d.band : d.floor, g === "home" && d.hideFloor ? "band" : "floor", g === "home" && d.hideFloor ? "저·중·고 층" : "해당 층");
   need(Number(d.price), "price", d.deal === "month" ? "보증금" : d.deal === "jeonse" ? "전세 보증금" : "매매가격");
   if (d.deal === "month") need(Number(d.rent), "rent", "월세");
   need(Number(d.area), "area", g === "land" ? "면적" : "전용면적");
@@ -103,7 +106,7 @@ const day = (s: string) => { const [y, m, d] = s.split("-").map(Number); return 
 /** 광고에 나갈 표시사항. 빈 항목은 값이 빈 줄로 나옵니다 */
 export function lines(d: Data, o?: Office): [string, string][] {
   const k = kindOf(d), g = k?.group, fl = floorText(d.floor);
-  const place = g === "home" ? [d.jibun, d.dong && `${d.dong.replace(/동$/, "")}동`, d.hideFloor ? d.band && `${d.band}층` : fl].filter(Boolean).join(" ") : g === "house" ? (d.hideLot ? area(d.jibun) : d.jibun ?? "") : g === "shop" ? [area(d.jibun), fl].filter(Boolean).join(" ") : area(d.jibun);
+  const place = g === "home" ? [d.jibun, d.dong && `${d.dong.replace(/동$/, "")}동`, whole(d) ? "" : d.hideFloor ? d.band && `${d.band}층` : fl].filter(Boolean).join(" ") : g === "house" ? (d.hideLot ? area(d.jibun) : d.jibun ?? "") : g === "shop" ? [area(d.jibun), fl].filter(Boolean).join(" ") : area(d.jibun);
   const out: [string, string][] = [["소재지", place], [g === "land" ? "면적" : "전용면적", d.area ? `${d.area}㎡` : ""], ["가격", priceText(d)], ["매물 종류", g === "land" ? (d.jimok ? `토지(${d.jimok})` : "") : [k?.use, d.ledger === "bad" ? "위반건축물" : d.ledger === "no" ? "미등기건물" : ""].filter(Boolean).join(" · ")], ["거래 형태", dealOf(d)]];
   if (g !== "land") {
     const inc = (d.inc ?? "").split(",").filter(Boolean).map((i) => FEES.find((f) => f[0] === i)![1] + (needItems(d) && d[`a${i}`] ? ` ${won(d[`a${i}`])}` : ""));

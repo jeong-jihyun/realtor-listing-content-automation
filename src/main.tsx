@@ -15,6 +15,7 @@ import { Approvals, Broker } from "./approve";
 import type { Approval } from "../shared/approval.ts";
 import type { Draft, Type } from "../shared/draft.ts";
 import { OfficeForm, Offices } from "./offices";
+import { Storage, StorageCard } from "./storage";
 import { A, Icon, Logo, Photo, Toast, Top, go, toast, usePath } from "./ui";
 
 const NAV = [["/", "홈", "home"], ["/listings", "매물", "list"], ["/make", "제작", "make"], ["/approvals", "승인", "ok"], ["/settings", "설정", "set"]] as const;
@@ -62,7 +63,8 @@ function App() {
       : path === "/approvals" ? <Approvals st={st} pics={pics} />
       : id === "new" ? <OfficeForm key="new" list={list} reload={reload} />
       : one ? <OfficeForm key={one.id} office={one} reload={reload} />
-      : path === "/settings" ? <><Top title="설정" /><Offices list={list} reload={reload} /><section className="sec card col" style={{ maxWidth: 640 }}><div><h3>로그인한 계정</h3><p>{me.user.name}</p><p className="m">{me.user.email}</p></div><button className="btn s" onClick={out}>로그아웃</button></section></>
+      : path === "/settings/storage" ? <Storage {...{ items, pics, ups, reload }} />
+      : path === "/settings" ? <><Top title="설정" /><Offices list={list} reload={reload} /><StorageCard pics={pics} end={items.length - open.length} /><section className="sec card col" style={{ maxWidth: 640 }}><div><h3>로그인한 계정</h3><p>{me.user.name}</p><p className="m">{me.user.email}</p></div><button className="btn s" onClick={out}>로그아웃</button></section></>
       : <><Top title="없는 화면이에요" /><A to="/" className="btn t">홈으로 가기</A></>}</main><Toast /></>;
 }
 const guest = /^\/ok\/([\w-]+)$/.exec(location.pathname)?.[1];
