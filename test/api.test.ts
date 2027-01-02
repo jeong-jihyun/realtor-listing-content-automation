@@ -7,7 +7,7 @@ import { check, clean, fullAddr } from "../shared/office.ts";
 import { cleanMasks, cleanMeta, hasExif, strip } from "../shared/photo.ts";
 import { isArea, looksReg, match, names, split, toBroker } from "../shared/broker.ts";
 import { clean as cleanL, lacks, lines, won } from "../shared/listing.ts";
-import { banned, caption, checks, cleanDraft, extra, facts, paste, place, prompt, script, strange, timing } from "../shared/draft.ts";
+import { banned, caption, checks, cleanDraft, extra, facts, paste, place, prompt, prune, script, strange, timing } from "../shared/draft.ts";
 import { caret, tel } from "../shared/tel.ts";
 
 const O = "https://app.test", good = { name: "망원하늘 공인중개사사무소", rep: "김하늘", reg: "11440-2024-00001", tel: "02-555-0142", addr: "서울 마포구 망원동 1-1" };
@@ -173,6 +173,10 @@ test("새 로그인 키는 모양이 맞을 때만 쓰고, 옛 키를 지워도 
   const bad = await get({ GOOGLE_LOGIN_SECRET: "****abcd" }); assert.equal(bad.newSecret, false); assert.equal(bad.ready, true);
 });
 const full = cleanL({ kind: "apt", deal: "month", office: "o9", name: "하늘아파트", jibun: "서울 마포구 망원동 123-45", road: "서울 마포구 월드컵로 99", dong: "101", ho: "777", floor: "7", total: "15", price: "35000", rent: "80", area: "59.94", ledger: "ok", approved: "2018-05-21", rooms: "3", baths: "1", move: "now", parkBy: "home", park: "1.1", dir: "남", dirBase: "거실", fee: "flat", feeWon: "7", src: "현장에서 확인", checked: "2027-01-01", point: "망원역 걸어서 7분", memo: "비밀메모 010-9999-8888" });
+test("근거 없는 문장만 빼고 나머지는 남긴다", () => {
+  const x = prune("blog", { title: "t", tags: [], parts: [{ h: "", p: "거실 기준 남향이에요. 엘리베이터가 있어 편리해요. 총 15층이에요.\n\n18평이에요.", pics: [] }, { h: "h", p: "역세권이에요.", pics: [] }] }, full) as any;
+  assert.deepEqual(x.parts.map((p: any) => p.p), ["거실 기준 남향이에요. 총 15층이에요."]);
+});
 const office = { id: "o9", ...good, reg: "11440-2024-00099", zip: "", addr2: "", memo: "" } as any;
 test("AI에는 지번, 호수, 도로명, 메모, 사무소 정보를 보내지 않는다", () => {
   assert.deepEqual(lacks(full), []); const p = prompt("blog", "talk", full), s = p.user + p.system;
@@ -200,7 +204,7 @@ test("초안을 만들고 고치고, 정보가 바뀌면 알려 준다", async (
   assert.equal((await call(url, { method: "POST", body: {} })).status, 503); // 키 없음
   const long = "이 집은 거실 기준 남향입니다. ".repeat(30), ans = (p: string) => ({ title: "망원동 아파트 월세", parts: Array.from({ length: 6 }, (_, i) => ({ h: i ? "소제목" : "", p })), tags: ["#망원동 아파트", "월세"] });
   const sent: any[] = [], reply = (...list: [number, any][]) => { globalThis.fetch = (async (_: any, i: any) => { sent.push([String(_), JSON.parse(i.body), i.headers]); const [st, x] = list.shift()!; return Response.json(st === 200 ? { candidates: [{ content: { parts: [{ text: JSON.stringify(x) }] } }] } : x, { status: st }); }) as any; };
-  reply([200, ans(`역세권 ${long}`)], [200, ans(long)]); const r = await call(url, { method: "POST", body: { tone: "info" }, env: e2 }); assert.equal(r.status, 201); const d = await r.json() as any;
+  reply([200, { ...ans(long), title: "역세권 아파트" }], [200, ans(long)]); const r = await call(url, { method: "POST", body: { tone: "info" }, env: e2 }); assert.equal(r.status, 201); const d = await r.json() as any;
   assert.equal(sent.length, 2); assert.match(sent[1][1].contents[0].parts[0].text, /"역세권" 표현을 빼라/); assert.ok(!sent[0][0].includes("key=")); assert.equal(sent[0][2]["x-goog-api-key"], "k");
   assert.deepEqual([d.tone, d.ver, d.data.tags, d.data.parts.flatMap((p: any) => p.pics)], ["info", 1, ["망원동아파트", "월세"], ["ph1", "ph2"]]);
   const all = (x: any, v = data) => checks(x, cleanL(v), { ...office, id: o.id }).filter((k) => !k.ok).map((k) => k.t.slice(0, 6)); assert.deepEqual(all(d), []);

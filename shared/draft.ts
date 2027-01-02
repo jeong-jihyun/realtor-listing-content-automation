@@ -90,7 +90,7 @@ const plan = (d: Data): string[] => { const g = kindOf(d)?.group; return [
 export function prompt(type: Type, tone: Tone, d: Data, fix: string[] = []): { system: string; user: string; schema: object } {
   const S = { type: "string" }, arr = (items: object, a: number, b: number) => ({ type: "array", items, minItems: a, maxItems: b }), obj = (p: Record<string, object>) => ({ type: "object", properties: p, required: Object.keys(p), propertyOrdering: Object.keys(p) });
   const system = `너는 한국 공인중개사사무소의 매물 소개 글을 쓰는 사람이다. 아래 규칙을 반드시 지킨다.
-1. [매물 정보]에 적힌 사실만 쓴다. 적히지 않은 시설, 전망, 채광, 소음, 수리 상태, 주변 상권, 학교, 교통, 걸리는 시간, 추천 대상을 지어내지 않는다.
+1. [매물 정보]에 적힌 사실만 쓴다. 엘리베이터, 발코니처럼 적히지 않은 시설과 전망, 채광, 소음, 수리 상태, 주변 상권, 학교, 교통, 걸리는 시간, 추천 대상을 지어내지 않는다.
 2. 숫자는 [매물 정보]에 있는 표기 그대로 쓴다. 평으로 바꾸거나 계산하거나 새로운 숫자를 만들지 않는다. 순서를 셀 때도 아라비아 숫자를 쓰지 않는다.
 3. 사진은 볼 수 없다. 사진에 무엇이 보이는지 쓰지 않는다.
 4. 최고, 최저가, 급매, 저렴, 역세권, 완벽, 무조건, 유일, 투자 가치, 놓치지 마세요 같은 과장, 단정, 재촉, 수익 표현을 쓰지 않는다.
@@ -119,6 +119,12 @@ ${plan(d).map((x, n) => `  ${n + 1}) ${x}`).join("\n")}
 - tags: 지역, 매물 종류, 거래 형태를 넣은 태그 5~8개. # 없이 쓴다.`;
   const schema = type === "blog" ? obj({ title: S, parts: arr(obj({ h: S, p: S }), plan(d).length, plan(d).length), tags: arr(S, 8, 12) }) : obj({ title: S, scenes: arr(obj({ cap: S, say: S }), 5, 5), tags: arr(S, 5, 8) });
   return { system, schema, user: `${ask}\n\n[매물 정보]\n${facts(d)}${fix.length ? `\n\n[앞서 쓴 글에서 고칠 점]\n${fix.map((x) => `- ${x}`).join("\n")}\n고칠 점을 모두 반영해 처음부터 다시 쓴다.` : ""}` };
+}
+/** 근거가 없거나 쓰면 안 되는 말이 든 문장을 본문에서 뺍니다 */
+export function prune(type: Type, x: Blog | Short, d: Data): Blog | Short {
+  if (type === "short") return x;
+  const bad = (s: string) => banned(s).length || strange(s, d).length || extra(s, d).length || (s.match(PRAISE) ?? []).length;
+  return { ...x, parts: (x as Blog).parts.map((p) => ({ ...p, p: p.p.split(/\n\s*\n/).map((g) => g.split(/(?<=[.!?])\s+/).filter((s) => !bad(s)).join(" ")).filter(Boolean).join("\n\n") })).filter((p) => p.p) } as Blog;
 }
 /** AI가 쓴 글에서 다시 쓰게 할 문제 */
 export function faults(type: Type, x: Blog | Short, d: Data): string[] {

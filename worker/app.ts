@@ -4,7 +4,7 @@ import { check, clean, regKey, type Office } from "../shared/office.ts";
 import { clean as cleanL, lacks, wrong, type Listing } from "../shared/listing.ts";
 import { PAGE, isArea, looksReg, names, toBroker, type Broker } from "../shared/broker.ts";
 import { LIMIT, MAX, cleanMeta, hasExif, isJpeg, type Photo } from "../shared/photo.ts";
-import { cleanDraft, faults, place, prompt, stamp, tidy, type Blog, type Draft, type Short, type Tone, type Type } from "../shared/draft.ts";
+import { cleanDraft, faults, place, prompt, prune, stamp, tidy, type Blog, type Draft, type Short, type Tone, type Type } from "../shared/draft.ts";
 import { write } from "./gemini.ts";
 import { SourceError, ask, type Why } from "./brokers.ts";
 import type { Store } from "./store.ts";
@@ -265,10 +265,11 @@ app.post("/listings/:id/drafts/:type{blog|short}", async (c) => {
   if (!s.ids.length || s.left) return c.json({ error: "사진을 모두 확인한 뒤에 만들 수 있어요." }, 409);
   let best: Blog | Short | null = null, bad: string[] = [];
   try {
-    // 규칙에 어긋나면 고칠 점을 알려 주고 한 번만 다시 씁니다
-    for (let i = 0; i < 2; i++) {
-      const x = cleanDraft(type, tidy(await write(c.env.GEMINI_API_KEY, prompt(type, tone, s.data, bad))), []), f = x && faults(type, x, s.data);
-      if (x && f && (!best || f.length <= bad.length)) { best = x; bad = f; } else if (!x) console.error("[ai] shape");
+    // 근거 없는 문장은 빼고, 그래도 어긋나면 고칠 점을 알려 주고 한 번만 다시 씁니다. 오래 걸렸으면 다시 쓰지 않습니다
+    const t0 = Date.now();
+    for (let i = 0; i < 2 && (!i || !best || Date.now() - t0 < 60000); i++) {
+      const raw = cleanDraft(type, tidy(await write(c.env.GEMINI_API_KEY, prompt(type, tone, s.data, bad))), []), x = raw && prune(type, raw, s.data), f = x && faults(type, x, s.data);
+      if (x && f && (type === "short" || (x as Blog).parts.length) && (!best || f.length <= bad.length)) { best = x; bad = f; } else if (!x) console.error("[ai] shape");
       if (best && !bad.length) break;
     }
   } catch (e) { if (!best) { const why = e instanceof SourceError ? e.why : "down"; console.error(`[ai] ${why}`); return c.json({ error: AI[why] }, 503); } }
@@ -293,5 +294,5 @@ app.get("/ai-check", async (c) => {
   if (c.req.query("list")) { const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": c.env.GEMINI_API_KEY ?? "" } }).then((r) => r.json<any>()); return c.json((r.models ?? []).filter((m: any) => m.supportedGenerationMethods?.includes("generateContent")).map((m: any) => m.name.replace("models/", ""))); }
   const type = c.req.query("t") === "short" ? "short" : "blog", kind = c.req.query("n") ?? "a", d = cleanL({ kind: "apt", deal: "month", office: "o", name: "가상하늘아파트", jibun: "서울 마포구 망원동 1-1", floor: "7", total: "15", price: "35000", rent: "80", area: "59.94", ledger: "ok", approved: "2018-05-21", rooms: "3", baths: "1", move: "now", parkBy: "home", park: "1.1", dir: "남", dirBase: "거실", fee: "flat", feeWon: "7", point: "망원역 걸어서 7분, 2025년에 욕실을 새로 고침", ...(kind === "b" ? { kind: "land", deal: "sale", jibun: "경기 양평군 서종면 문호리 산 1", area: "661", jimok: "대", name: "", point: "" } : {}) });
   const at = Date.now(), ms = c.req.query("m") ? [c.req.query("m")!] : undefined, log: string[] = [], N = (x: string) => void log.push(x);
-  try { const first = cleanDraft(type, await write(c.env.GEMINI_API_KEY, prompt(type, toneOf(c.req.query("tone")), d), N, ms), [])!, b1 = faults(type, first, d), x = b1.length && !c.req.query("one") ? cleanDraft(type, await write(c.env.GEMINI_API_KEY, prompt(type, toneOf(c.req.query("tone")), d, b1), N, ms), [])! : first; return c.json({ ms: Date.now() - at, log, b1, bad: faults(type, x, d), len: type === "blog" ? (x as Blog).parts.reduce((a, p) => a + p.p.length, 0) : 0, x: c.req.query("brief") ? type === "blog" && (x as Blog).parts[4]?.p : x }); } catch (e) { return c.json({ ms: Date.now() - at, log, why: e instanceof SourceError ? e.why : "other" }); }
+  try { const first = prune(type, cleanDraft(type, tidy(await write(c.env.GEMINI_API_KEY, prompt(type, toneOf(c.req.query("tone")), d), N, ms)), [])!, d), b1 = faults(type, first, d), x = b1.length && !c.req.query("one") ? cleanDraft(type, await write(c.env.GEMINI_API_KEY, prompt(type, toneOf(c.req.query("tone")), d, b1), N, ms), [])! : first; return c.json({ ms: Date.now() - at, log, b1, bad: faults(type, x, d), len: type === "blog" ? (x as Blog).parts.reduce((a, p) => a + p.p.length, 0) : 0, x: c.req.query("brief") ? type === "blog" && (x as Blog).parts[4]?.p : x }); } catch (e) { return c.json({ ms: Date.now() - at, log, why: e instanceof SourceError ? e.why : "other" }); }
 });
