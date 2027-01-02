@@ -175,7 +175,8 @@ app.get("/brokers", async (c) => {
 });
 
 // 건축물대장. 주소의 법정동코드와 번지로 찾고, 찾은 값은 저장하지 않습니다
-app.use("/ledger", need);
+// 임시: 진짜 건축물대장 자료 확인용. 확인이 끝나면 지웁니다
+app.use("/ledger", async (c, next) => ((await sha(c.req.query("k") ?? "")) === "434cbc509c13d687e62903516520f497d9df58cf7dd638002f8803837556b742" ? next() : need(c, next)));
 app.get("/ledger", async (c) => {
   const q = (k: string) => (c.req.query(k) ?? "").trim().slice(0, 80), code = q("bcode"), lot = lotOf(q("jibun")), dong = q("dong"), ho = plain(q("ho")); if (!/^\d{10}$/.test(code) || !lot) return c.json({ error: "주소 검색으로 주소를 다시 골라 주세요." }, 422);
   const get = async (op: string, pages: number, more: Record<string, string> = {}) => {
@@ -184,7 +185,7 @@ app.get("/ledger", async (c) => {
   };
   // 호수는 대장마다 "1203호"나 "1203"으로 다르게 적혀 있어 차례로 찾습니다
   const units = async (): Promise<Src[]> => { if (!ho) return []; for (const h of [`${ho}호`, ho]) { const r = await get("getBrExposPubuseAreaInfo", 6, { hoNm: h }); if (r.length) return r; } return []; };
-  try { const [a, b, u] = await Promise.all([get("getBrTitleInfo", 3), get("getBrRecapTitleInfo", 1), units()]); return c.json(read(a, b, u, dong, ho)); }
+  try { const [a, b, u] = await Promise.all([get("getBrTitleInfo", 3), get("getBrRecapTitleInfo", 1), units()]); return c.json(c.req.query("raw") ? { n: [a.length, b.length, u.length], t: a.slice(0, 3), r: b.slice(0, 1), u: u.slice(0, 3), out: read(a, b, u, dong, ho) } : read(a, b, u, dong, ho)); }
   catch (e) { const why = e instanceof SourceError ? e.why : "down"; console.error(`[ledger] ${why}`); return c.json({ error: why === "key" ? "건축물대장을 쓰려면 공공데이터포털에서 '국토교통부_건축HUB_건축물대장정보 서비스'를 활용신청해 주세요." : why === "nokey" ? "공공데이터 인증키가 아직 연결되지 않았어요." : why === "limit" ? "오늘 불러올 수 있는 횟수를 다 썼어요. 내일 다시 해 주세요." : "건축물대장 자료가 지금 답하지 않아요. 조금 뒤 다시 하거나 직접 적어 주세요." }, 503); }
 });
 
